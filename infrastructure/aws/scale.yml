@@ -1,0 +1,172 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private BusGo Express fleet with an API Gateway HTTP API and queue backlog monitoring
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  PrivateSubnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  ApiLaunchTemplate:
+    Type: String
+    Description: Launch template ID running the production Express container on port 5000
+  VersionNumber:
+    Type: String
+    AllowedPattern: '[1-9][0-9]*'
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Existing instance group in the supplied launch template
+  BookingQueue:
+    Type: String
+  BookingDeadLetterQueue:
+    Type: String
+  OperationsTopic:
+    Type: String
+    Description: SNS ARN subscribed by the operations team
+Resources:
+  GatewayGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP API VPC link
+      VpcId: !Ref Vpc
+  BalancerGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Private listener for BusGo
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !Ref GatewayGroup
+  FleetIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref ApiSecurityGroup
+      SourceSecurityGroupId: !Ref BalancerGroup
+      IpProtocol: tcp
+      FromPort: 5000
+      ToPort: 5000
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Scheme: internal
+      Subnets: !Ref PrivateSubnets
+      SecurityGroups: [!Ref BalancerGroup]
+      Type: application
+  Targets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref Vpc
+      Port: 5000
+      Protocol: HTTP
+      HealthCheckPath: /api/v1/health?strict=true
+      HealthCheckIntervalSeconds: 30
+      HealthyThresholdCount: 2
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref Targets
+  Fleet:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [Listener, FleetIngress]
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT3M
+    Properties:
+      MinSize: '2'
+      MaxSize: '6'
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 240
+      VPCZoneIdentifier: !Ref PrivateSubnets
+      TargetGroupARNs: [!Ref Targets]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ApiLaunchTemplate
+        Version: !Ref VersionNumber
+  CpuScaling:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref Fleet
+      PolicyType: TargetTrackingScaling
+      EstimatedInstanceWarmup: 180
+      TargetTrackingConfiguration:
+        TargetValue: 55
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-api'
+      ProtocolType: HTTP
+  Link:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: !Sub '${AWS::StackName}-link'
+      SecurityGroupIds: [!Ref GatewayGroup]
+      SubnetIds: !Ref PrivateSubnets
+  Proxy:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      ConnectionType: VPC_LINK
+      ConnectionId: !Ref Link
+      IntegrationType: HTTP_PROXY
+      IntegrationUri: !Ref Listener
+      IntegrationMethod: ANY
+      PayloadFormatVersion: '1.0'
+      RequestParameters:
+        overwrite:path: '$request.path'
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: 'ANY /api/v1/{proxy+}'
+      Target: !Sub 'integrations/${Proxy}'
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: Route
+    Properties:
+      ApiId: !Ref Api
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 200
+        ThrottlingRateLimit: 100
+  QueueDelay:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !Ref BookingQueue
+      Period: 60
+      EvaluationPeriods: 3
+      Statistic: Maximum
+      Threshold: 120
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+  Undelivered:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !Ref BookingDeadLetterQueue
+      Period: 60
+      EvaluationPeriods: 1
+      Statistic: Maximum
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref OperationsTopic]
+Outputs:
+  ApiBase:
+    Value: !Sub '${Api.ApiEndpoint}/api/v1'
