@@ -8,6 +8,7 @@ import { LoadingSpinner } from '../components/common/UiFeedback.jsx';
 import { HomePage } from '../pages/public/HomePage.jsx';
 import { LoginPage } from '../pages/auth/LoginPage.jsx';
 
+const SupportPage = lazy(() => import('../pages/SupportPage.jsx'));
 const SearchTripsPage = lazy(() =>
   import('../pages/public/SearchTripsPage.jsx').then((m) => ({ default: m.SearchTripsPage }))
 );
@@ -251,6 +252,7 @@ export function AppRoutes() {
         <Route path={APP_ROUTES.BOOKING_CONFIRMATION} element={<ProtectedRoute><BookingConfirmationPage /></ProtectedRoute>} />
 
         {/* Passenger Portal */}
+        <Route path="/passenger/support" element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><SupportPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.PASSENGER} element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><PassengerDashboardPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.PASSENGER_BOOKINGS} element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><PassengerBookingsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.PASSENGER_TICKETS} element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><PassengerTicketsPage /></ProtectedRoute>} />
@@ -286,6 +288,7 @@ export function AppRoutes() {
         <Route path={APP_ROUTES.INSPECTOR_PROFILE} element={<ProtectedRoute allowedRoles={INSPECTOR_ROLES}><InspectorProfilePage /></ProtectedRoute>} />
 
         {/* Admin Console */}
+        <Route path="/admin/support" element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><SupportPage admin/></ProtectedRoute>} />
         <Route path={APP_ROUTES.ADMIN} element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><AdminOverviewPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.ADMIN_USERS} element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><AdminUsersPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.ADMIN_OPERATORS} element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><AdminOperatorsPage /></ProtectedRoute>} />

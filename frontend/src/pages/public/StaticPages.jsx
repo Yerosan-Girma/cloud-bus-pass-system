@@ -1,3 +1,4 @@
+import { apiClient } from '../../services/apiClient.js';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -129,10 +130,20 @@ export function ContactPage() {
     message: ''
   });
 
-  function submitContact(e) {
+  const [sending, setSending] = useState(false);
+  async function submitContact(e) {
     e.preventDefault();
-    setSent(true);
-    toast.success('Your support inquiry has been recorded for our operations team.');
+    if (sending) return;
+    setSending(true);
+    try {
+      const { data } = await apiClient.post('/support', form);
+      setSent(data.data.id);
+      toast.success('Your inquiry was saved.');
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
@@ -175,7 +186,7 @@ export function ContactPage() {
                 <CheckCircle2 className="mx-auto h-10 w-10 text-[#16A34A]" />
                 <h3 className="mt-3 font-heading text-lg font-bold text-[#0F172A]">Inquiry Recorded</h3>
                 <p className="mt-1 text-sm text-[#64748B]">
-                  Thank you, {form.name}. Please keep your booking reference handy for follow-up.
+                  Thank you, {form.name}. Keep your support reference <strong className="break-all">{sent}</strong> for follow-up.
                 </p>
                 <Button
                   className="mt-4"
@@ -250,7 +261,7 @@ export function ContactPage() {
                   />
                 </FormField>
 
-                <Button type="submit" className="w-full sm:w-auto">
+                <Button type="submit" loading={sending} className="w-full sm:w-auto">
                   Submit Support Inquiry
                 </Button>
               </form>

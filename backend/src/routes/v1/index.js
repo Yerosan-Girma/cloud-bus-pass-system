@@ -17,7 +17,10 @@ import * as tripController from '../../controllers/trip.controller.js';
 import { validate } from '../../middleware/validate.js';
 import { listStationsQuerySchema } from '../../validators/trip.validator.js';
 
+import supportRoutes from './support.routes.js';
+
 const router = Router();
+router.use(supportRoutes);
 
 router.use('/health', healthRoutes);
 router.use('/auth', authRoutes);
