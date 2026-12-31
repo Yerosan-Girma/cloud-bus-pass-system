@@ -1,0 +1,11 @@
+{
+  "name": "@cloud-bus-pass/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./constants/index.js",
+  "exports": {
+    "./constants": "./constants/index.js",
+    "./event-schemas": "./event-schemas/index.js"
+  }
+}

@@ -1,0 +1,159 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cloud-bus-pass-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_password}
+      POSTGRES_DB: ${POSTGRES_DB:-Ticket}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-Ticket}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - bus-pass-network
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cloud-bus-pass-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: ${PORT:-5000}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-Ticket}
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-local_password}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local_dev_access_secret_change_in_prod}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local_dev_refresh_secret_change_in_prod}
+      JWT_ACCESS_EXPIRY: ${JWT_ACCESS_EXPIRY:-15m}
+      JWT_REFRESH_EXPIRY: ${JWT_REFRESH_EXPIRY:-7d}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ENDPOINT_URL: http://host.docker.internal:4566
+      AWS_PUBLIC_ENDPOINT_URL: http://localhost:4566
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
+      AWS_S3_TICKET_BUCKET: ${AWS_S3_TICKET_BUCKET:-bus-pass-tickets-local}
+      AWS_S3_ASSET_BUCKET: ${AWS_S3_ASSET_BUCKET:-bus-pass-assets-local}
+      AWS_DYNAMODB_TABLE: ${AWS_DYNAMODB_TABLE:-bus-pass-events-local}
+      AWS_SQS_QUEUE_NAME: ${AWS_SQS_QUEUE_NAME:-bus-pass-booking-queue-local}
+      AWS_SQS_NOTIFICATION_QUEUE_NAME: ${AWS_SQS_NOTIFICATION_QUEUE_NAME:-bus-pass-notification-queue-local}
+      AWS_SNS_TOPIC_NAME: ${AWS_SNS_TOPIC_NAME:-bus-pass-notifications-local}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-ETB}
+      LOCAL_WORKER_FALLBACK: ${LOCAL_WORKER_FALLBACK:-true}
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend/src:/app/backend/src
+      - ./backend/migrations:/app/backend/migrations
+      - ./backend/seeders:/app/backend/seeders
+      - ./backend/tests:/app/backend/tests
+      - ./shared:/app/shared
+      - ./lambdas:/app/lambdas
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:5000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    networks:
+      - bus-pass-network
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cloud-bus-pass-worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    command: ["npm", "run", "worker"]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-Ticket}
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-local_password}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ENDPOINT_URL: http://host.docker.internal:4566
+      AWS_PUBLIC_ENDPOINT_URL: http://localhost:4566
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
+      AWS_S3_TICKET_BUCKET: ${AWS_S3_TICKET_BUCKET:-bus-pass-tickets-local}
+      AWS_S3_ASSET_BUCKET: ${AWS_S3_ASSET_BUCKET:-bus-pass-assets-local}
+      AWS_DYNAMODB_TABLE: ${AWS_DYNAMODB_TABLE:-bus-pass-events-local}
+      AWS_SQS_QUEUE_NAME: ${AWS_SQS_QUEUE_NAME:-bus-pass-booking-queue-local}
+      AWS_SQS_NOTIFICATION_QUEUE_NAME: ${AWS_SQS_NOTIFICATION_QUEUE_NAME:-bus-pass-notification-queue-local}
+      AWS_SNS_TOPIC_NAME: ${AWS_SNS_TOPIC_NAME:-bus-pass-notifications-local}
+      LOCAL_WORKER_FALLBACK: ${LOCAL_WORKER_FALLBACK:-true}
+    volumes:
+      - ./backend/src:/app/backend/src
+      - ./shared:/app/shared
+      - ./lambdas:/app/lambdas
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs=require('fs');const ok=fs.readdirSync('/proc').filter(d=>/^\\d+$/.test(d)).some(p=>{try{return fs.readFileSync('/proc/'+p+'/cmdline','utf8').includes('localWorker')}catch{return false}});process.exit(ok?0:1)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    networks:
+      - bus-pass-network
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: cloud-bus-pass-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:5000/api/v1}
+      VITE_PROXY_TARGET: http://backend:5000
+      VITE_APP_NAME: Cloud Bus Pass System
+      VITE_DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-ETB}
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend/src:/app/frontend/src
+      - ./frontend/public:/app/frontend/public
+      - ./frontend/index.html:/app/frontend/index.html
+      - ./shared:/app/shared
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:5173').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    networks:
+      - bus-pass-network
+
+volumes:
+  postgres_data:
+
+networks:
+  bus-pass-network:
+    driver: bridge

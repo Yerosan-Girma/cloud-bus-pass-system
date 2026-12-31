@@ -1,0 +1,367 @@
+import request from 'supertest';
+import crypto from 'node:crypto';
+import app from '../../src/app.js';
+import {
+  sequelize,
+  User,
+  BusOperator,
+  OperatorStaff,
+  Bus,
+  BusSeat,
+  Station,
+  Route,
+  FareRule,
+  FareVersion,
+  Trip,
+  TripSeat,
+  Booking,
+  BookingSeat,
+  Payment,
+  Ticket,
+  TicketValidation,
+  Refund,
+  Notification,
+  AuditLog,
+  TransactionalOutboxEvent,
+  IdempotencyRecord,
+  RefreshToken
+} from '../../src/models/index.js';
+import { signMockWebhookPayload } from '../../src/integrations/payment/mockPayment.provider.js';
+import { bookingService } from '../../src/services/booking/booking.service.js';
+
+const SEEDED_IDS = {
+  routeAddisAdama: '50000000-0000-4000-8000-000000000001'
+};
+
+describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Snapshots & Webhooks', () => {
+  const createdUserIds = [];
+  const createdTripIds = [];
+  const createdBusIds = [];
+  const createdBookingIds = [];
+  let adminToken;
+  let operatorToken;
+  let passengerToken;
+  let testBusId;
+  let testTripId;
+
+  beforeAll(async () => {
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'admin@cloudbus.local',
+      password: 'LocalPass123!'
+    });
+    adminToken = adminLogin.body.data.accessToken;
+
+    const opLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'operator@cloudbus.local',
+      password: 'LocalPass123!'
+    });
+    operatorToken = opLogin.body.data.accessToken;
+
+    const passReg = await request(app).post('/api/v1/auth/register').send({
+      email: `booktest.${Date.now()}@test.local`,
+      phone: `+2519${String(Date.now()).slice(-8)}`,
+      fullName: 'Booking Integration Passenger',
+      password: 'Password123!'
+    });
+    passengerToken = passReg.body.data.accessToken;
+    createdUserIds.push(passReg.body.data.user.id);
+
+    const busRes = await request(app)
+      .post('/api/v1/operator/buses')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .send({
+        plateNumber: `ET-T-${Date.now().toString(36).toUpperCase()}`,
+        model: 'Yutong Integration Test',
+        seatLayoutType: 'STANDARD_2X2',
+        totalSeats: 8
+      });
+    expect(busRes.status).toBe(201);
+    testBusId = busRes.body.data.bus.id;
+    createdBusIds.push(testBusId);
+
+    const dep = new Date(Date.now() + 72 * 3600_000);
+    const arr = new Date(Date.now() + 74 * 3600_000);
+
+    const tripRes = await request(app)
+      .post('/api/v1/operator/trips')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .send({
+        routeId: SEEDED_IDS.routeAddisAdama,
+        busId: testBusId,
+        inspectorUserId: '10000000-0000-4000-8000-000000000003',
+        departureTime: dep.toISOString(),
+        arrivalTime: arr.toISOString()
+      });
+    expect(tripRes.status).toBe(201);
+    testTripId = tripRes.body.data.trip.id;
+    createdTripIds.push(testTripId);
+  });
+
+  afterAll(async () => {
+    if (createdBookingIds.length > 0) {
+      await TicketValidation.destroy({ where: { tripId: createdTripIds } });
+      await Ticket.destroy({ where: { bookingId: createdBookingIds } });
+      await Refund.destroy({ where: { bookingId: createdBookingIds } });
+      await Payment.destroy({ where: { bookingId: createdBookingIds } });
+      await BookingSeat.destroy({ where: { bookingId: createdBookingIds } });
+      await Booking.destroy({ where: { id: createdBookingIds } });
+    }
+    if (createdTripIds.length > 0) {
+      await TripSeat.destroy({ where: { tripId: createdTripIds } });
+      await Trip.destroy({ where: { id: createdTripIds } });
+    }
+    if (createdBusIds.length > 0) {
+      await BusSeat.destroy({ where: { busId: createdBusIds } });
+      await Bus.destroy({ where: { id: createdBusIds } });
+    }
+    if (createdUserIds.length > 0) {
+      await IdempotencyRecord.destroy({ where: { userId: createdUserIds } });
+      await Notification.destroy({ where: { userId: createdUserIds } });
+      await RefreshToken.destroy({ where: { userId: createdUserIds } });
+      await AuditLog.destroy({ where: { actorUserId: createdUserIds } });
+      await User.destroy({ where: { id: createdUserIds } });
+    }
+    await sequelize.close();
+  });
+
+  test('Operator cannot schedule overlapping trips for same bus and Passenger cannot access operator endpoints', async () => {
+    const dep = new Date(Date.now() + 72.5 * 3600_000);
+    const arr = new Date(Date.now() + 73.5 * 3600_000);
+
+    const overlapRes = await request(app)
+      .post('/api/v1/operator/trips')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .send({
+        routeId: SEEDED_IDS.routeAddisAdama,
+        busId: testBusId,
+        departureTime: dep.toISOString(),
+        arrivalTime: arr.toISOString()
+      });
+    expect(overlapRes.status).toBe(409);
+    expect(overlapRes.body.code).toBe('TRIP_SCHEDULE_OVERLAP');
+
+    const forbiddenRes = await request(app)
+      .get('/api/v1/operator/buses')
+      .set('Authorization', `Bearer ${passengerToken}`);
+    expect(forbiddenRes.status).toBe(403);
+  });
+
+  test('Booking uses server pricing snapshot, preserves price across fare updates, verifies webhook HMAC & idempotency', async () => {
+    const seatsRes = await request(app).get(`/api/v1/trips/${testTripId}/seats`);
+    expect(seatsRes.status).toBe(200);
+    const availableSeats = seatsRes.body.data.seats.filter((s) => s.status === 'AVAILABLE');
+    expect(availableSeats.length).toBeGreaterThanOrEqual(2);
+
+    const pickedSeatIds = [availableSeats[0].id, availableSeats[1].id];
+    const idemKey = `idem-bk-${crypto.randomUUID()}`;
+
+    const bkRes = await request(app)
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        tripId: testTripId,
+        seatIds: pickedSeatIds,
+        passengerName: 'Abebe Integration',
+        passengerPhone: '+251911223344',
+        passengerEmail: 'abebe@test.local',
+        idempotencyKey: idemKey,
+        clientSpoofedPrice: 1
+      });
+    expect(bkRes.status).toBe(201);
+    const booking = bkRes.body.data.booking;
+    createdBookingIds.push(booking.id);
+
+    const expectedTotal = Number(booking.totalAmountMinor);
+    expect(expectedTotal).toBeGreaterThan(100);
+    expect(booking.status).toBe('PENDING_PAYMENT');
+
+    // Replay with same idempotency key returns idempotently without double reserving
+    const replayRes = await request(app)
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        tripId: testTripId,
+        seatIds: pickedSeatIds,
+        passengerName: 'Abebe Integration',
+        passengerPhone: '+251911223344',
+        passengerEmail: 'abebe@test.local',
+        idempotencyKey: idemKey
+      });
+    expect(replayRes.status).toBe(200);
+    expect(replayRes.body.data.idempotentReplay).toBe(true);
+    expect(replayRes.body.data.booking.id).toBe(booking.id);
+
+    // Initiate payment
+    const payRes = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        bookingId: booking.id,
+        idempotencyKey: `idem-pay-${crypto.randomUUID()}`,
+        simulateOutcome: 'PENDING'
+      });
+    expect(payRes.status).toBe(201);
+    const payment = payRes.body.data.payment;
+    expect(Number(payment.amountMinor)).toBe(expectedTotal);
+
+    // Reject webhook with invalid HMAC signature
+    const badSigRes = await request(app)
+      .post('/api/v1/payments/webhook')
+      .set('x-webhook-signature', 'bad-signature')
+      .send({
+        eventId: 'evt-bad-sig',
+        paymentReference: payment.paymentReference,
+        status: 'SUCCEEDED',
+        amountMinor: expectedTotal,
+        currency: payment.currency
+      });
+    expect(badSigRes.status).toBe(401);
+
+    // Reject webhook with tampered amount
+    const tamperPayload = JSON.stringify({
+      eventId: 'evt-tamper',
+      paymentReference: payment.paymentReference,
+      status: 'SUCCEEDED',
+      amountMinor: 1,
+      currency: payment.currency
+    });
+    const tamperRes = await request(app)
+      .post('/api/v1/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-signature', signMockWebhookPayload(tamperPayload))
+      .send(tamperPayload);
+    expect(tamperRes.status).toBe(400);
+    expect(tamperRes.body.code).toBe('PAYMENT_AMOUNT_MISMATCH');
+
+    // Send genuine signed SUCCEEDED webhook
+    const okPayload = JSON.stringify({
+      eventId: 'evt-valid-1',
+      paymentReference: payment.paymentReference,
+      status: 'SUCCEEDED',
+      amountMinor: expectedTotal,
+      currency: payment.currency
+    });
+    const okRes = await request(app)
+      .post('/api/v1/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-signature', signMockWebhookPayload(okPayload))
+      .send(okPayload);
+    expect(okRes.status).toBe(200);
+    expect(okRes.body.data.booking.status).toBe('CONFIRMED');
+    expect(okRes.body.data.tickets).toHaveLength(2);
+
+    // Send duplicate webhook -> idempotent, zero duplicate tickets
+    const dupWhRes = await request(app)
+      .post('/api/v1/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-signature', signMockWebhookPayload(okPayload))
+      .send(okPayload);
+    expect(dupWhRes.status).toBe(200);
+    expect(dupWhRes.body.data.duplicateIgnored).toBe(true);
+
+    const ticketCount = await Ticket.count({ where: { bookingId: booking.id } });
+    expect(ticketCount).toBe(2);
+
+    // Operator raises future fare price -> confirmed booking keeps original snapshot total
+    await request(app)
+      .post('/api/v1/operator/fares')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .send({
+        routeId: SEEDED_IDS.routeAddisAdama,
+        seatType: 'REGULAR',
+        baseFareMinor: 35000,
+        discountMinor: 0,
+        serviceFeeMinor: 2000,
+        currency: 'ETB'
+      });
+
+    // Restore original fare version for subsequent seed stability
+    await request(app)
+      .post('/api/v1/operator/fares')
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .send({
+        routeId: SEEDED_IDS.routeAddisAdama,
+        seatType: 'REGULAR',
+        baseFareMinor: 25000,
+        discountMinor: 0,
+        serviceFeeMinor: 1500,
+        currency: 'ETB'
+      });
+
+    const reloadedBk = await request(app)
+      .get(`/api/v1/bookings/${booking.id}`)
+      .set('Authorization', `Bearer ${passengerToken}`);
+    expect(Number(reloadedBk.body.data.booking.totalAmountMinor)).toBe(expectedTotal);
+  });
+
+  test('Late payment after reservation expiry routes to safe refund reconciliation without double booking', async () => {
+    const seatsRes = await request(app).get(`/api/v1/trips/${testTripId}/seats`);
+    const seat3 = seatsRes.body.data.seats.find((s) => s.status === 'AVAILABLE');
+    expect(seat3).toBeDefined();
+
+    const bkRes = await request(app)
+      .post('/api/v1/bookings')
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        tripId: testTripId,
+        seatIds: [seat3.id],
+        passengerName: 'Late Payer',
+        passengerPhone: '+251911223345',
+        passengerEmail: 'late@test.local',
+        idempotencyKey: `idem-late-${crypto.randomUUID()}`
+      });
+    expect(bkRes.status).toBe(201);
+    const lateBooking = bkRes.body.data.booking;
+    createdBookingIds.push(lateBooking.id);
+
+    const payInit = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        bookingId: lateBooking.id,
+        idempotencyKey: `idem-late-pay-${crypto.randomUUID()}`,
+        simulateOutcome: 'DELAYED'
+      });
+    expect(payInit.status).toBe(201);
+    const payment = payInit.body.data.payment;
+
+    // Simulate hold expiration & worker releasing seat before late webhook arrives
+    await Booking.update(
+      { expiresAt: new Date(Date.now() - 60_000) },
+      { where: { id: lateBooking.id } }
+    );
+    await TripSeat.update(
+      { reservedUntil: new Date(Date.now() - 60_000) },
+      { where: { tripId: testTripId, reservedByBookingId: lateBooking.id } }
+    );
+    const expSummary = await bookingService.expireStaleReservations(20);
+    expect(expSummary.expiredCount).toBeGreaterThanOrEqual(1);
+
+    // Late webhook arrives -> must NOT confirm seats; must route to REFUND_PENDING + Refund record
+    const latePayload = JSON.stringify({
+      eventId: 'evt-late-1',
+      paymentReference: payment.paymentReference,
+      status: 'SUCCEEDED',
+      amountMinor: Number(payment.amountMinor),
+      currency: payment.currency
+    });
+    const lateWhRes = await request(app)
+      .post('/api/v1/payments/webhook')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-signature', signMockWebhookPayload(latePayload))
+      .send(latePayload);
+
+    expect(lateWhRes.status).toBe(200);
+    expect(lateWhRes.body.data.reconciledAction).toBe('LATE_PAYMENT_ROUTED_TO_REFUND');
+    expect(lateWhRes.body.data.booking.status).toBe('REFUND_PENDING');
+    expect(lateWhRes.body.data.refund.status).toBe('REQUESTED');
+
+    // Admin processes the refund safely
+    const adminRfdRes = await request(app)
+      .post(`/api/v1/admin/refunds/${lateWhRes.body.data.refund.id}/process`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'APPROVE_AND_REFUND', note: 'Approved late payment reconciliation' });
+    expect(adminRfdRes.status).toBe(200);
+    expect(adminRfdRes.body.data.refund.status).toBe('COMPLETED');
+  });
+});

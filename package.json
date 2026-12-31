@@ -1,0 +1,37 @@
+{
+  "name": "cloud-bus-pass-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud-Based Bus Pass and Ticket Booking System (Monorepo)",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "frontend",
+    "backend",
+    "shared",
+    "lambdas/*"
+  ],
+  "scripts": {
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:worker": "npm --workspace=backend run worker",
+    "build:frontend": "npm --workspace=frontend run build",
+    "lint:frontend": "npm --workspace=frontend run lint",
+    "test:backend": "npm --workspace=backend test",
+    "test:frontend": "npm --workspace=frontend test",
+    "test": "npm run test:backend && npm run test:frontend",
+    "migrate": "npm --workspace=backend run migrate",
+    "seed": "node scripts/seed.js",
+    "health": "node scripts/health-check.js",
+    "provision:aws": "node scripts/provision-local-aws.js",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0"
+  }
+}

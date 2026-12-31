@@ -1,0 +1,189 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Cloud-Based Bus Pass and Ticket Booking System API",
+    "version": "1.0.0",
+    "description": "Production-oriented REST API for bus ticket booking, concurrency-safe seat locking, versioned pricing, mock/Chapa payments, cryptographic QR digital tickets, commuter bus passes, and AWS event-driven workflows."
+  },
+  "servers": [
+    { "url": "http://localhost:5000/api/v1", "description": "Local Docker/Express Development Server" },
+    { "url": "/api/v1", "description": "Relative / API Gateway Proxy Path" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "tags": [
+    { "name": "Health" },
+    { "name": "Auth" },
+    { "name": "Trips" },
+    { "name": "Bookings" },
+    { "name": "Payments" },
+    { "name": "Tickets" },
+    { "name": "Passes" },
+    { "name": "Operator" },
+    { "name": "Inspector" },
+    { "name": "Notifications" },
+    { "name": "Uploads" },
+    { "name": "Admin" }
+  ],
+  "paths": {
+    "/health": {
+      "get": { "tags": ["Health"], "summary": "Service health check (Postgres + LocalStack/AWS)", "responses": { "200": { "description": "Healthy" } } }
+    },
+    "/auth/register": {
+      "post": { "tags": ["Auth"], "summary": "Register passenger account", "responses": { "201": { "description": "Registered" }, "409": { "description": "Email exists" } } }
+    },
+    "/auth/login": {
+      "post": { "tags": ["Auth"], "summary": "Login and issue JWT access + rotated refresh cookie", "responses": { "200": { "description": "Authenticated" }, "401": { "description": "Invalid credentials" }, "423": { "description": "Account locked" } } }
+    },
+    "/auth/refresh": {
+      "post": { "tags": ["Auth"], "summary": "Rotate refresh token with reuse detection", "responses": { "200": { "description": "Tokens rotated" } } }
+    },
+    "/auth/logout": {
+      "post": { "tags": ["Auth"], "summary": "Revoke active refresh session", "responses": { "200": { "description": "Logged out" } } }
+    },
+    "/auth/forgot-password": {
+      "post": { "tags": ["Auth"], "summary": "Request password reset token", "responses": { "200": { "description": "Reset token queued" } } }
+    },
+    "/auth/reset-password": {
+      "post": { "tags": ["Auth"], "summary": "Reset password with single-use token", "responses": { "200": { "description": "Password reset" } } }
+    },
+    "/auth/me": {
+      "get": { "tags": ["Auth"], "security": [{ "bearerAuth": [] }], "summary": "Get authenticated profile", "responses": { "200": { "description": "Profile" } } },
+      "patch": { "tags": ["Auth"], "security": [{ "bearerAuth": [] }], "summary": "Update profile details", "responses": { "200": { "description": "Updated" } } }
+    },
+    "/stations": {
+      "get": { "tags": ["Trips"], "summary": "List active stations", "responses": { "200": { "description": "Station list" } } }
+    },
+    "/trips": {
+      "get": { "tags": ["Trips"], "summary": "Search scheduled trips by origin, destination, date, price, operator", "responses": { "200": { "description": "Paginated trips" } } }
+    },
+    "/trips/popular-routes": {
+      "get": { "tags": ["Trips"], "summary": "Get popular transit corridors", "responses": { "200": { "description": "Routes" } } }
+    },
+    "/trips/{id}": {
+      "get": { "tags": ["Trips"], "summary": "Get trip details and fare breakdown", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }], "responses": { "200": { "description": "Trip details" } } }
+    },
+    "/trips/{id}/seats": {
+      "get": { "tags": ["Trips"], "summary": "Get real-time seat availability map", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }], "responses": { "200": { "description": "Seat layout" } } }
+    },
+    "/bookings": {
+      "post": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "summary": "Atomically reserve seats for 10-min hold using row locks and server fare calculation", "responses": { "201": { "description": "Reserved" }, "409": { "description": "Seat conflict" } } }
+    },
+    "/bookings/me": {
+      "get": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "summary": "List authenticated user's bookings", "responses": { "200": { "description": "Bookings" } } }
+    },
+    "/bookings/{id}": {
+      "get": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "summary": "Get single booking details", "responses": { "200": { "description": "Booking" } } }
+    },
+    "/bookings/{id}/cancel": {
+      "post": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "summary": "Cancel booking and release seats or request refund", "responses": { "200": { "description": "Cancelled" } } }
+    },
+    "/payments/initiate": {
+      "post": { "tags": ["Payments"], "security": [{ "bearerAuth": [] }], "summary": "Initiate payment using authoritative PostgreSQL amount", "responses": { "201": { "description": "Initiated" } } }
+    },
+    "/payments/webhook": {
+      "post": { "tags": ["Payments"], "summary": "Idempotent HMAC-verified payment provider webhook", "responses": { "200": { "description": "Processed or duplicate ignored" }, "401": { "description": "Invalid HMAC signature" } } }
+    },
+    "/payments/me": {
+      "get": { "tags": ["Payments"], "security": [{ "bearerAuth": [] }], "summary": "List user payments", "responses": { "200": { "description": "Payments" } } }
+    },
+    "/payments/{id}": {
+      "get": { "tags": ["Payments"], "security": [{ "bearerAuth": [] }], "summary": "Get payment status", "responses": { "200": { "description": "Payment" } } }
+    },
+    "/refunds": {
+      "post": { "tags": ["Payments"], "security": [{ "bearerAuth": [] }], "summary": "Request refund for confirmed booking", "responses": { "201": { "description": "Requested" } } }
+    },
+    "/refunds/me": {
+      "get": { "tags": ["Payments"], "security": [{ "bearerAuth": [] }], "summary": "List passenger refund requests", "responses": { "200": { "description": "Refunds" } } }
+    },
+    "/tickets/me": {
+      "get": { "tags": ["Tickets"], "security": [{ "bearerAuth": [] }], "summary": "List digital QR tickets", "responses": { "200": { "description": "Tickets" } } }
+    },
+    "/tickets/{id}": {
+      "get": { "tags": ["Tickets"], "security": [{ "bearerAuth": [] }], "summary": "Get single ticket with signed QR DataURL", "responses": { "200": { "description": "Ticket" } } }
+    },
+    "/tickets/{id}/download": {
+      "get": { "tags": ["Tickets"], "security": [{ "bearerAuth": [] }], "summary": "Get short-lived S3 presigned URL for ticket PDF", "responses": { "200": { "description": "Presigned URL" } } }
+    },
+    "/tickets/{id}/pdf": {
+      "get": { "tags": ["Tickets"], "security": [{ "bearerAuth": [] }], "summary": "Stream digital ticket PDF attachment", "responses": { "200": { "description": "PDF file" } } }
+    },
+    "/tickets/validate": {
+      "post": { "tags": ["Tickets"], "security": [{ "bearerAuth": [] }], "summary": "Atomically validate single-use ticket (INSPECTOR/OPERATOR/ADMIN)", "responses": { "200": { "description": "Valid & marked USED" }, "409": { "description": "Already used / expired / revoked" } } }
+    },
+    "/tickets/{id}/reissue": {
+      "post": { "tags": ["Tickets"], "security": [{ "bearerAuth": [] }], "summary": "Rotate QR tokenId and invalidate previous token", "responses": { "200": { "description": "Reissued" } } }
+    },
+    "/passes/plans": {
+      "get": { "tags": ["Passes"], "summary": "List active bus pass plans", "responses": { "200": { "description": "Plans" } } },
+      "post": { "tags": ["Passes"], "security": [{ "bearerAuth": [] }], "summary": "Create pass plan (OPERATOR/ADMIN)", "responses": { "201": { "description": "Created" } } }
+    },
+    "/passes/purchase": {
+      "post": { "tags": ["Passes"], "security": [{ "bearerAuth": [] }], "summary": "Purchase digital bus pass", "responses": { "201": { "description": "Purchased" } } }
+    },
+    "/passes/me": {
+      "get": { "tags": ["Passes"], "security": [{ "bearerAuth": [] }], "summary": "List user bus passes with QR tokens", "responses": { "200": { "description": "Passes" } } }
+    },
+    "/passes/{id}/activate": {
+      "post": { "tags": ["Passes"], "security": [{ "bearerAuth": [] }], "summary": "Activate paid ON_FIRST_USE bus pass", "responses": { "200": { "description": "Activated" } } }
+    },
+    "/passes/{id}/renew": {
+      "post": { "tags": ["Passes"], "security": [{ "bearerAuth": [] }], "summary": "Renew and extend active/expired pass", "responses": { "200": { "description": "Renewed" } } }
+    },
+    "/passes/validate": {
+      "post": { "tags": ["Passes"], "security": [{ "bearerAuth": [] }], "summary": "Validate pass and atomically deduct ride with idempotency", "responses": { "200": { "description": "Pass validated" }, "409": { "description": "Expired / inactive / zero rides" } } }
+    },
+    "/operator/buses": {
+      "get": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "List operator buses", "responses": { "200": { "description": "Buses" } } },
+      "post": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "Register bus with seat layout", "responses": { "201": { "description": "Bus created" } } }
+    },
+    "/operator/routes": {
+      "get": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "List operator routes", "responses": { "200": { "description": "Routes" } } },
+      "post": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "Create route", "responses": { "201": { "description": "Route created" } } }
+    },
+    "/operator/fares": {
+      "post": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "Create new versioned fare rule", "responses": { "201": { "description": "Fare version created" } } }
+    },
+    "/operator/trips": {
+      "get": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "List scheduled operator trips", "responses": { "200": { "description": "Trips" } } },
+      "post": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "Schedule new trip with overlap prevention", "responses": { "201": { "description": "Scheduled" }, "409": { "description": "Schedule overlap" } } }
+    },
+    "/operator/trips/{id}/manifest": {
+      "get": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "View trip passenger manifest", "responses": { "200": { "description": "Manifest" } } }
+    },
+    "/operator/reports/revenue": {
+      "get": { "tags": ["Operator"], "security": [{ "bearerAuth": [] }], "summary": "Get operator revenue summary", "responses": { "200": { "description": "Revenue report" } } }
+    },
+    "/inspector/trips": {
+      "get": { "tags": ["Inspector"], "security": [{ "bearerAuth": [] }], "summary": "List trips assigned to authenticated inspector", "responses": { "200": { "description": "Assigned trips" } } }
+    },
+    "/inspector/validations": {
+      "get": { "tags": ["Inspector"], "security": [{ "bearerAuth": [] }], "summary": "List scan audit history for authenticated inspector", "responses": { "200": { "description": "Validation history" } } }
+    },
+    "/notifications/me": {
+      "get": { "tags": ["Notifications"], "security": [{ "bearerAuth": [] }], "summary": "List notifications for user", "responses": { "200": { "description": "Notifications" } } }
+    },
+    "/uploads/assets": {
+      "post": { "tags": ["Uploads"], "security": [{ "bearerAuth": [] }], "summary": "Upload validated bus or operator image to S3", "responses": { "201": { "description": "Uploaded" } } }
+    },
+    "/admin/dashboard": {
+      "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "summary": "Full real-time platform KPIs, fraud alerts, SQS/Outbox queue status", "responses": { "200": { "description": "Admin metrics" } } }
+    },
+    "/admin/refunds": {
+      "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "summary": "List all refund requests", "responses": { "200": { "description": "Refund list" } } }
+    },
+    "/admin/refunds/{id}/process": {
+      "post": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "summary": "Approve/refund or reject refund request", "responses": { "200": { "description": "Processed" } } }
+    },
+    "/admin/outbox/retry": {
+      "post": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "summary": "Re-queue FAILED transactional outbox events", "responses": { "200": { "description": "Retried" } } }
+    }
+  }
+}

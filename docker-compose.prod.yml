@@ -1,0 +1,53 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: prod
+    container_name: cloud-bus-pass-backend-prod
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      FRONTEND_URL: ${FRONTEND_URL}
+      DATABASE_URL: ${DATABASE_URL}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      JWT_ACCESS_EXPIRY: ${JWT_ACCESS_EXPIRY:-15m}
+      JWT_REFRESH_EXPIRY: ${JWT_REFRESH_EXPIRY:-7d}
+      QR_SIGNING_SECRET: ${QR_SIGNING_SECRET}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_S3_TICKET_BUCKET: ${AWS_S3_TICKET_BUCKET}
+      AWS_S3_ASSET_BUCKET: ${AWS_S3_ASSET_BUCKET}
+      AWS_DYNAMODB_TABLE: ${AWS_DYNAMODB_TABLE}
+      AWS_SQS_QUEUE_NAME: ${AWS_SQS_QUEUE_NAME}
+      AWS_SQS_NOTIFICATION_QUEUE_NAME: ${AWS_SQS_NOTIFICATION_QUEUE_NAME}
+      AWS_SNS_TOPIC_NAME: ${AWS_SNS_TOPIC_NAME}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-chapa}
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-ETB}
+      LOCAL_WORKER_FALLBACK: "false"
+    ports:
+      - "5000:5000"
+    networks:
+      - bus-pass-prod-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: prod
+      args:
+        VITE_API_BASE_URL: /api/v1
+    container_name: cloud-bus-pass-frontend-prod
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+    networks:
+      - bus-pass-prod-net
+
+networks:
+  bus-pass-prod-net:
+    driver: bridge
