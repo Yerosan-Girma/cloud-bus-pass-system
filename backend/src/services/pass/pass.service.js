@@ -104,13 +104,16 @@ export class PassService {
 
   async purchasePass(user, { planId, idempotencyKey, simulateOutcome = 'SUCCEEDED' }, actorContext = {}) {
     const existingPayment = await this.payments.payments.findByIdempotencyKey(idempotencyKey);
-    if (existingPayment && existingPayment.busPassId) {
-      if (existingPayment.userId !== user.id && user.role !== USER_ROLES.ADMIN) {
+    if (existingPayment) {
+      if (existingPayment.userId !== user.id || !existingPayment.busPassId || existingPayment.metadata?.renewal) {
         throw new ApiError(HTTP_STATUS.CONFLICT, 'Idempotency key belongs to another user', {
           code: 'IDEMPOTENCY_CONFLICT'
         });
       }
       const existingPass = await this.passes.findByIdWithDetails(existingPayment.busPassId);
+      if (existingPass?.planId !== planId) {
+        throw new ApiError(409, 'Different pass plan for this key', { code: 'IDEMPOTENCY_CONFLICT' });
+      }
       return { busPass: existingPass, payment: existingPayment, idempotentReplay: true };
     }
 
@@ -261,15 +264,6 @@ export class PassService {
   }
 
   async renewPass(user, passId, { idempotencyKey, simulateOutcome = 'SUCCEEDED' }, actorContext = {}) {
-    const existingPayment = await this.payments.payments.findByIdempotencyKey(idempotencyKey);
-    if (existingPayment) {
-      return {
-        busPass: await this.passes.findByIdWithDetails(passId),
-        payment: existingPayment,
-        idempotentReplay: true
-      };
-    }
-
     const busPass = await this.passes.findByIdWithDetails(passId);
     if (!busPass) {
       throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Bus pass not found', { code: 'PASS_NOT_FOUND' });
@@ -292,35 +286,13 @@ export class PassService {
       });
     }
 
-    const payment = await Payment.create({
-      paymentReference: generateId('pay'),
-      busPassId: busPass.id,
-      userId: user.id,
-      provider: env.paymentProvider,
-      providerTransactionRef: generateId('mocktx'),
-      amountMinor: Number(plan.priceMinor),
-      currency: plan.currency,
-      status: PAYMENT_STATUS.INITIATED,
-      idempotencyKey,
-      metadata: {
-        renewal: true,
-        simulatedOutcome
-      }
-    });
-
-    if (env.paymentProvider === 'mock' && !env.isProduction && ['SUCCEEDED', 'FAILED'].includes(simulateOutcome)) {
-      await this.payments.simulateMockWebhook(
-        user,
-        payment.id,
-        { outcome: simulateOutcome, eventId: generateId('whevt') },
-        actorContext
-      );
-    }
-
+    const result = await this.payments.initiatePayment(
+      user, { busPassId: passId, idempotencyKey, simulateOutcome }, actorContext, { renewal: true }
+    );
     return {
       busPass: await this.passes.findByIdWithDetails(passId),
-      payment: await this.payments.payments.findByPk(payment.id),
-      idempotentReplay: false
+      payment: result.payment,
+      idempotentReplay: Boolean(result.idempotentReplay)
     };
   }
 
@@ -361,18 +333,6 @@ export class PassService {
       }
     }
 
-    if (idempotencyKey) {
-      const existingUsage = await PassUsage.findOne({ where: { idempotencyKey } });
-      if (existingUsage) {
-        return {
-          valid: true,
-          idempotentReplay: true,
-          usage: existingUsage,
-          busPass: await this.passes.findByIdWithDetails(existingUsage.busPassId)
-        };
-      }
-    }
-
     let expiredPassIdToPersist = null;
 
     try {
@@ -385,6 +345,18 @@ export class PassService {
           throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Bus pass not found', { code: 'PASS_NOT_FOUND' });
         }
 
+        if (!trip && (busPass.operatorId || busPass.routeId)) {
+          throw new ApiError(400, 'Select a trip for this pass', { code: 'TRIP_REQUIRED' });
+        }
+        if (idempotencyKey) {
+          const usage = await PassUsage.findOne({ where: { idempotencyKey }, transaction });
+          if (usage) {
+            if (usage.busPassId !== busPass.id || usage.inspectorId !== inspectorUser.id || usage.tripId !== tripId) {
+              throw new ApiError(409, 'Scan key already used', { code: 'IDEMPOTENCY_CONFLICT' });
+            }
+            return { valid: true, idempotentReplay: true, usage, busPass };
+          }
+        }
         if (busPass.status === PASS_STATUS.REVOKED) {
           throw new ApiError(HTTP_STATUS.CONFLICT, 'Bus pass has been revoked', { code: 'PASS_REVOKED' });
         }
@@ -477,7 +449,7 @@ export class PassService {
 
       return {
         valid: true,
-        idempotentReplay: false,
+        idempotentReplay: Boolean(outcome.idempotentReplay),
         usage: outcome.usage,
         busPass: await this.passes.findByIdWithDetails(outcome.busPass.id)
       };
@@ -486,15 +458,7 @@ export class PassService {
         await BusPass.update({ status: PASS_STATUS.EXPIRED }, { where: { id: expiredPassIdToPersist } });
       }
       if (err instanceof UniqueConstraintError && idempotencyKey) {
-        const existingUsage = await PassUsage.findOne({ where: { idempotencyKey } });
-        if (existingUsage) {
-          return {
-            valid: true,
-            idempotentReplay: true,
-            usage: existingUsage,
-            busPass: await this.passes.findByIdWithDetails(existingUsage.busPassId)
-          };
-        }
+        throw new ApiError(409, 'Scan key already used', { code: 'IDEMPOTENCY_CONFLICT' });
       }
       throw err;
     }

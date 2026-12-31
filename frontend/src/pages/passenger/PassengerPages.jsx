@@ -84,7 +84,7 @@ export function PassengerOverviewPage() {
   const bookingsQ = useQuery({ queryKey: ['my-bookings'], queryFn: () => bookingService.listMyBookings({ limit: 50 }) });
   const ticketsQ = useQuery({ queryKey: ['my-tickets'], queryFn: () => ticketService.listMyTickets({ limit: 50 }) });
   const passesQ = useQuery({ queryKey: ['my-passes'], queryFn: () => passService.listMyPasses() });
-  const notifsQ = useQuery({ queryKey: ['my-notifications'], queryFn: () => notificationService.listMine() });
+  const notifsQ = useQuery({ queryKey: ['my-notifications'], refetchInterval: 30000, queryFn: () => notificationService.listMine() });
 
   const bookings = useMemo(() => bookingsQ.data?.data || [], [bookingsQ.data]);
   const tickets = useMemo(() => ticketsQ.data?.data || [], [ticketsQ.data]);
@@ -969,10 +969,16 @@ export function PassengerPassesPage() {
   async function handleRenew(passId) {
     setBusyId(passId);
     try {
-      await passService.renewPass(passId, {
+      const res = await passService.renewPass(passId, {
         idempotencyKey: makeIdempotencyKey('renew'),
-        simulateOutcome: 'SUCCEEDED'
       });
+      if (res.payment?.status !== 'SUCCEEDED') {
+        const url = res.payment?.metadata?.checkoutUrl;
+        if (res.payment?.provider === 'chapa' && url && new URL(url).protocol === 'https:') {
+          window.location.assign(url);
+        } else toast.error('Payment is not confirmed. Check your payments before retrying.');
+        return;
+      }
       toast.success('Bus pass renewed!');
       await invalidateAll();
     } catch (err) {
@@ -1238,7 +1244,7 @@ export function PassengerRefundsPage() {
 export function PassengerNotificationsPage() {
   const [filter, setFilter] = useState('ALL');
   const { invalidateAll } = usePassengerActions();
-  const notifsQ = useQuery({ queryKey: ['my-notifications'], queryFn: () => notificationService.listMine({ limit: 50 }) });
+  const notifsQ = useQuery({ queryKey: ['my-notifications'], refetchInterval: 30000, queryFn: () => notificationService.listMine({ limit: 50 }) });
 
   const notifications = notifsQ.data?.data || [];
   const unreadCount = notifsQ.data?.meta?.unreadCount || 0;

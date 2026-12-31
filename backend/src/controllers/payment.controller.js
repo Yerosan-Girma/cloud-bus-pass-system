@@ -23,8 +23,8 @@ export const initiatePayment = asyncHandler(async (req, res) => {
 export const handleWebhook = asyncHandler(async (req, res) => {
   const signature =
     req.get('x-webhook-signature') ||
-    req.get('chapa-signature') ||
     req.get('x-chapa-signature') ||
+    req.get('chapa-signature') ||
     '';
 
   const result = await paymentService.processWebhook({

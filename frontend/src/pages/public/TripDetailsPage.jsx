@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useToast } from '../../context/ToastContext.jsx';
+import { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -56,6 +57,17 @@ export function TripDetailsPage() {
     queryFn: () => tripService.getTripSeats(id),
     refetchInterval: 10000
   });
+
+  const toast = useToast();
+  useEffect(() => {
+    if (!seatsQuery.data?.seats) return;
+    const available = new Set(seatsQuery.data.seats.filter(s => s.status === 'AVAILABLE').map(s => s.id));
+    const kept = selectedSeats.filter(s => available.has(s.id));
+    if (kept.length !== selectedSeats.length) {
+      setSelectedSeats(kept);
+      toast.error('A seat is no longer available. Please check your selection.');
+    }
+  }, [seatsQuery.data, selectedSeats, toast]);
 
   if (tripQuery.isLoading || seatsQuery.isLoading) {
     return (

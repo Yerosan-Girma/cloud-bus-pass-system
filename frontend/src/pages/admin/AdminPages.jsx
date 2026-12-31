@@ -1504,8 +1504,8 @@ export function AdminRefundsPage() {
     if (!confirmState) return;
     setBusy(true);
     try {
-      await adminService.processRefund(confirmState.refund.id, { action: confirmState.action });
-      toast.success(`Refund ${confirmState.action === 'APPROVE_AND_REFUND' ? 'approved & refunded' : 'rejected'}`);
+      const result = await adminService.processRefund(confirmState.refund.id, { action: confirmState.action });
+      toast.success('Refund status updated to ' + result.status);
       setConfirmState(null);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['admin-refunds'] }),
@@ -1541,7 +1541,12 @@ export function AdminRefundsPage() {
                   key: 'actions',
                   label: 'Actions',
                   render: (r) =>
-                    ['REQUESTED', 'APPROVED'].includes(r.status) ? (
+                    r.status === 'PROCESSING' ? (
+                      <Button size="sm" onClick={() => setConfirmState({
+                        refund: r, action: 'APPROVE_AND_REFUND', title: 'Verify refund',
+                        message: 'Check the existing refund with Chapa without sending another payment.'
+                      })}>Verify refund</Button>
+                    ) : ['REQUESTED', 'APPROVED'].includes(r.status) ? (
                       <div className="flex gap-2">
                         <Button
                           size="sm"
