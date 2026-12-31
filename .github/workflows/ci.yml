@@ -29,6 +29,14 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      localstack:
+        image: localstack/localstack:3.8
+        env:
+          SERVICES: s3,dynamodb,sqs,sns
+          AWS_DEFAULT_REGION: us-east-1
+        ports:
+          - 4566:4566
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -53,6 +61,19 @@ jobs:
         run: |
           npm --workspace=backend run migrate
           npm --workspace=backend run seed
+
+      - name: Wait for LocalStack and provision AWS resources
+        env:
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT_URL: http://localhost:4566
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:4566/_localstack/health >/dev/null && break
+            sleep 2
+          done
+          node scripts/provision-local-aws.js
 
       - name: Run backend unit, integration & concurrency tests
         env:
