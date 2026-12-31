@@ -33,7 +33,6 @@ import {
   CreateFunctionCommand,
   UpdateFunctionCodeCommand,
   ListEventSourceMappingsCommand,
-  CreateEventSourceMappingCommand,
   DeleteEventSourceMappingCommand
 } from '@aws-sdk/client-lambda';
 import {
@@ -414,23 +413,9 @@ async function ensureLambdaFunctions(bookingQueueArn) {
           })
         );
 
-        if (fnState.state === 'Active') {
-          if (!mappings.EventSourceMappings?.length) {
-            await lambda.send(
-              new CreateEventSourceMappingCommand({
-                FunctionName: spec.name,
-                EventSourceArn: spec.sqsTrigger,
-                BatchSize: 5,
-                Enabled: true
-              })
-            );
-          }
-        } else {
-          // Prevent LocalStack from consuming SQS messages into a Failed Lambda;
-          // backend/src/jobs/localWorker.js handles SQS fallback instead.
-          for (const mapping of mappings.EventSourceMappings || []) {
-            await lambda.send(new DeleteEventSourceMappingCommand({ UUID: mapping.UUID }));
-          }
+        // LocalStack uses the compose worker. The lightweight local probe ZIP has no database dependencies.
+        for (const mapping of mappings.EventSourceMappings || []) {
+          await lambda.send(new DeleteEventSourceMappingCommand({ UUID: mapping.UUID }));
         }
       }
 

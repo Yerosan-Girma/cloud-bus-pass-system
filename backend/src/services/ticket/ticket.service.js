@@ -111,6 +111,7 @@ export class TicketService {
       return { ticket, skipped: true, reason: 'TICKET_REVOKED' };
     }
 
+    if (ticket.pdfS3Key) return { ticket, pdfS3Key: ticket.pdfS3Key, skipped: true };
     const qrToken = buildSignedTicketQr(ticket);
     const pdfBuffer = await generateTicketPdfBuffer({
       ticket,
@@ -130,9 +131,14 @@ export class TicketService {
     const nextStatus =
       ticket.status === TICKET_STATUS.PENDING_GENERATION ? TICKET_STATUS.ACTIVE : ticket.status;
 
-    await ticket.update({ pdfS3Key: s3Key, status: nextStatus });
-
-    await this.outbox.enqueue({
+    // Do not overwrite a newer reissue, revocation or scan while S3 was uploading.
+    await sequelize.transaction(async (transaction) => {
+      const [updated] = await Ticket.update({ pdfS3Key: s3Key, status: nextStatus }, {
+        where: { id: ticket.id, tokenId: ticket.tokenId, status: ticket.status, pdfS3Key: null },
+        transaction
+      });
+      if (!updated) return;
+      await this.outbox.enqueue({
       aggregateType: 'Ticket',
       aggregateId: ticket.id,
       eventType: EVENT_TYPES.TICKET_GENERATED,
@@ -144,6 +150,7 @@ export class TicketService {
         pdfS3Key: s3Key
       },
       correlationId
+      }, { transaction });
     });
 
     return { ticket: await this.tickets.findByIdWithDetails(ticket.id), pdfS3Key: s3Key };

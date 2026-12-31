@@ -49,7 +49,7 @@ export const env = Object.freeze({
   },
   aws: {
     region: process.env.AWS_REGION || 'us-east-1',
-    endpointUrl: process.env.AWS_ENDPOINT_URL || 'http://localhost:4566',
+    endpointUrl: process.env.AWS_ENDPOINT_URL || (nodeEnv === 'production' ? undefined : 'http://localhost:4566'),
     accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'test',
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'test',
     s3TicketBucket: process.env.AWS_S3_TICKET_BUCKET || 'bus-pass-tickets-local',

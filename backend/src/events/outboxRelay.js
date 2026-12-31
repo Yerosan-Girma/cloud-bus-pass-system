@@ -35,7 +35,7 @@ export class OutboxRelay {
     const claimedEvents = await sequelize.transaction(async (transaction) => {
       const rows = await TransactionalOutboxEvent.findAll({
         where: {
-          status: { [Op.in]: ['PENDING', 'RETRYING'] },
+          status: { [Op.in]: ['PENDING', 'RETRYING', 'PROCESSING'] },
           nextAttemptAt: { [Op.lte]: new Date() }
         },
         limit: batchSize,
@@ -46,7 +46,8 @@ export class OutboxRelay {
       });
 
       for (const row of rows) {
-        await row.update({ status: 'PROCESSING' }, { transaction });
+        // nextAttemptAt doubles as a renewable claim deadline. A crashed batch can be reclaimed.
+        await row.update({ status: 'PROCESSING', nextAttemptAt: new Date(Date.now() + 300_000) }, { transaction });
       }
       return rows;
     });
@@ -59,6 +60,9 @@ export class OutboxRelay {
     let failed = 0;
 
     for (const evt of claimedEvents) {
+      const finish = (changes) => TransactionalOutboxEvent.update(changes, {
+        where: { id: evt.id, status: 'PROCESSING', nextAttemptAt: evt.nextAttemptAt }
+      });
       try {
         const envelope = createEventEnvelope({
           eventType: evt.eventType,
@@ -107,19 +111,19 @@ export class OutboxRelay {
           });
         }
 
-        await evt.update({
+        const [saved] = await finish({
           status: 'PUBLISHED',
           attempts: Number(evt.attempts || 0) + 1,
           publishedAt: new Date(),
           lastError: null
         });
-        published += 1;
+        published += saved;
       } catch (err) {
         const nextAttempts = Number(evt.attempts || 0) + 1;
         const exhausted = nextAttempts >= MAX_ATTEMPTS;
         const delaySec = Math.min(300, 5 * 2 ** nextAttempts);
 
-        await evt.update({
+        await finish({
           status: exhausted ? 'FAILED' : 'RETRYING',
           attempts: nextAttempts,
           nextAttemptAt: new Date(Date.now() + delaySec * 1000),
@@ -143,6 +147,7 @@ export class OutboxRelay {
     const [updated] = await TransactionalOutboxEvent.update(
       {
         status: 'PENDING',
+        attempts: 0,
         nextAttemptAt: new Date(),
         lastError: null
       },

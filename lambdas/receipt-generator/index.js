@@ -6,8 +6,10 @@ export const handler = async (event, context = {}) => {
     const body = typeof record?.body === 'string' ? safeParse(record.body) : record;
     const paymentId = body?.payload?.paymentId || null;
 
-    if (typeof context.generateReceiptFn === 'function' && paymentId) {
-      const receipt = await context.generateReceiptFn(paymentId, body);
+    if (paymentId) {
+      const generate = context.generateReceiptFn ||
+        (await import('../../backend/src/jobs/documents.js')).generateAndStoreReceiptPdf;
+      const receipt = await generate(paymentId, body);
       processed.push({
         lambda: 'receipt-generator',
         paymentId,
