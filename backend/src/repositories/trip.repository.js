@@ -21,9 +21,14 @@ export class TripRepository extends BaseRepository {
     super(Trip);
   }
 
-  async findOverlappingTrip({ busId, departureTime, arrivalTime, excludeTripId = null }, { transaction = null } = {}) {
+  async findOverlappingTrip({ busId, inspectorUserId, departureTime, arrivalTime, excludeTripId = null }, { transaction = null } = {}) {
+    // Serialize scheduling across concurrent creates/updates even before a trip exists.
+    if (transaction) {
+      await Bus.findByPk(busId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (inspectorUserId) await User.findByPk(inspectorUserId, { transaction, lock: transaction.LOCK.UPDATE });
+    }
     const where = {
-      busId,
+      [Op.or]: inspectorUserId ? [{ busId }, { inspectorUserId }] : [{ busId }],
       status: { [Op.ne]: TRIP_STATUS.CANCELLED },
       departureTime: { [Op.lt]: new Date(arrivalTime) },
       arrivalTime: { [Op.gt]: new Date(departureTime) }
@@ -273,7 +278,7 @@ export class TripRepository extends BaseRepository {
       },
       attributes: ['id', 'bookingReference', 'passengerName', 'passengerPhone', 'passengerEmail', 'seatCount', 'totalAmountMinor', 'currency', 'confirmedAt'],
       include: [
-        { model: BookingSeat, as: 'bookingSeats', attributes: ['seatNumber', 'unitFareMinor'] },
+        { model: BookingSeat, as: 'bookingSeats', attributes: ['seatNumber', 'unitFareMinor', 'travelerName', 'travelerPhone'] },
         { model: Ticket, as: 'tickets', attributes: ['id', 'ticketReference', 'seatNumber', 'status', 'usedAt'] }
       ],
       order: [['confirmedAt', 'ASC']]

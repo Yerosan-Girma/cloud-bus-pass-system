@@ -234,6 +234,10 @@ export const operatorService = {
     const { data } = await apiClient.post(`/operator/trips/${tripId}/cancel`, { reason });
     return data.data.trip;
   },
+  async getTripBookings(tripId) {
+    const { data } = await apiClient.get('/operator/trips/' + tripId + '/bookings');
+    return data.data;
+  },
   async getManifest(tripId) {
     const { data } = await apiClient.get(`/operator/trips/${tripId}/manifest`);
     return data.data;

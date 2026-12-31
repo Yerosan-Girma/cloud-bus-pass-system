@@ -109,6 +109,11 @@ export const cancelTrip = asyncHandler(async (req, res) => {
   return new ApiResponse({ statusCode: HTTP_STATUS.OK, message: 'Trip cancelled', data: { trip } }).send(res);
 });
 
+export const getTripBookings = asyncHandler(async (req, res) => {
+  const bookings = await operatorService.getTripBookings(req.user, req.params.tripId);
+  return new ApiResponse({ statusCode: HTTP_STATUS.OK, data: bookings }).send(res);
+});
+
 export const getManifest = asyncHandler(async (req, res) => {
   const manifest = await operatorService.getPassengerManifest(req.user, req.params.tripId);
   return new ApiResponse({ statusCode: HTTP_STATUS.OK, data: manifest }).send(res);

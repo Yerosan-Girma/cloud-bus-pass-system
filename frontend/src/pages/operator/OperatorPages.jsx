@@ -1375,6 +1375,47 @@ export function OperatorFaresPage() {
   );
 }
 
+export function OperatorBookingsPage() {
+  const { tripsQ } = useOperatorQueries();
+  const [selected, setSelected] = useState('');
+  const [search, setSearch] = useState('');
+  const tripId = selected || tripsQ.data?.[0]?.id;
+  const bookings = useQuery({
+    queryKey: ['operator-bookings', tripId],
+    enabled: Boolean(tripId),
+    queryFn: () => operatorService.getTripBookings(tripId),
+    refetchInterval: 30000
+  });
+  const rows = (bookings.data || []).filter(b =>
+    [b.passengerName, b.bookingReference, b.status].join(' ').toLowerCase().includes(search.trim().toLowerCase())
+  );
+  return <OperatorLayout>
+    <div className="space-y-4">
+      <h1 className="text-page-heading font-heading">Bookings</h1>
+      <Card title="Reservations and payment history">
+        <div className="mb-4 grid gap-4 sm:grid-cols-2">
+          <SelectInput aria-label="Trip" value={tripId || ''} onChange={e => setSelected(e.target.value)}>
+            {(tripsQ.data || []).map(t => <option value={t.id} key={t.id}>
+              {t.route?.originStation?.city} → {t.route?.destinationStation?.city} · {formatUtcDateTime(t.departureTime)}
+            </option>)}
+          </SelectInput>
+          <SearchInput value={search} onChange={setSearch} placeholder="Search name, reference or status" />
+        </div>
+        {bookings.isError || tripsQ.isError ? <p role="alert">Could not load trip bookings.</p> :
+          bookings.isLoading || tripsQ.isLoading ? <SkeletonBlock rows={3}/> :
+          <DataTable data={rows} emptyTitle="No bookings found" columns={[
+            { key: 'bookingReference', label: 'Reference' },
+            { key: 'passengerName', label: 'Contact' },
+            { key: 'createdAt', label: 'Booked', render: b => formatUtcDateTime(b.createdAt) },
+            { key: 'status', label: 'Booking', render: b => <StatusBadge status={b.status}/> },
+            { key: 'payments', label: 'Payment attempts', render: b => b.payments.map(p => p.status).join(', ') || 'None' },
+            { key: 'totalAmountMinor', label: 'Total', render: b => formatMoney(b.totalAmountMinor, b.currency) }
+          ]}/>}
+      </Card>
+    </div>
+  </OperatorLayout>;
+}
+
 export function OperatorManifestsPage() {
   const { tripsQ } = useOperatorQueries();
   const [selectedTripId, setSelectedTripId] = useState('');
@@ -1384,6 +1425,7 @@ export function OperatorManifestsPage() {
 
   const manifestQ = useQuery({
     queryKey: ['op-manifest', activeTripId],
+    refetchInterval: 15000,
     queryFn: () => operatorService.getManifest(activeTripId),
     enabled: Boolean(activeTripId)
   });
@@ -1394,7 +1436,7 @@ export function OperatorManifestsPage() {
     return (
       b.passengerName?.toLowerCase().includes(q) ||
       b.bookingReference?.toLowerCase().includes(q) ||
-      (b.bookingSeats || []).some((s) => s.seatNumber.toLowerCase().includes(q))
+      (b.bookingSeats || []).some((s) => s.seatNumber.toLowerCase().includes(q) || s.travelerName?.toLowerCase().includes(q))
     );
   });
 
@@ -1426,7 +1468,7 @@ export function OperatorManifestsPage() {
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 no-print">
           <div>
-            <h1 className="text-page-heading font-heading text-[#0F172A]">Bookings &amp; Passenger Manifests</h1>
+            <h1 className="text-page-heading font-heading text-[#0F172A]">Passenger Manifests</h1>
             <p className="text-sm text-[#64748B]">Confirmed passenger lists, seat assignments, and boarding statuses per departure.</p>
           </div>
           <div className="flex gap-2">
@@ -1460,7 +1502,7 @@ export function OperatorManifestsPage() {
               columns={[
                 { key: 'bookingReference', label: 'Booking Ref', render: (r) => <span className="font-mono text-xs font-bold">{r.bookingReference}</span> },
                 { key: 'passengerName', label: 'Passenger', render: (r) => <div><p className="font-semibold text-xs">{r.passengerName}</p><p className="text-[11px] text-[#64748B]">{r.passengerPhone}</p></div> },
-                { key: 'seats', label: 'Seats', render: (r) => <span className="font-mono font-bold text-[#0F766E]">{(r.bookingSeats || []).map((s) => s.seatNumber).join(', ')}</span> },
+                { key: 'seats', label: 'Seats', render: (r) => <span className="font-mono font-bold text-[#0F766E]">{(r.bookingSeats || []).map((s) => [s.seatNumber, s.travelerName].filter(Boolean).join(' · ')).join(', ')}</span> },
                 { key: 'boarding', label: 'Ticket / Boarding Status', render: (r) => <div className="flex flex-wrap gap-1">{(r.tickets || []).map((t) => <StatusBadge key={t.id} status={t.status} label={`${t.seatNumber}: ${t.status}`} />)}</div> },
                 { key: 'totalAmountMinor', label: 'Fare', render: (r) => <span className="font-bold text-xs">{formatMoney(r.totalAmountMinor, r.currency)}</span> }
               ]}

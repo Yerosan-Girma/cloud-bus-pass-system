@@ -462,13 +462,13 @@ export class OperatorService {
 
     const createdTripId = await sequelize.transaction(async (transaction) => {
       const overlap = await this.trips.findOverlappingTrip(
-        { busId: bus.id, departureTime: departure, arrivalTime: arrival },
+        { busId: bus.id, inspectorUserId: payload.inspectorUserId, departureTime: departure, arrivalTime: arrival },
         { transaction }
       );
       if (overlap) {
         throw new ApiError(
           HTTP_STATUS.CONFLICT,
-          'Bus already has an overlapping scheduled trip in this time window',
+          'Bus or inspector already scheduled in this time window',
           { code: 'TRIP_SCHEDULE_OVERLAP' }
         );
       }
@@ -516,6 +516,18 @@ export class OperatorService {
     if (!trip) throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Trip not found', { code: 'TRIP_NOT_FOUND' });
     await this.assertOperatorAccess(user, trip.operatorId);
 
+    if (updates.status === TRIP_STATUS.CANCELLED) {
+      throw new ApiError(409, 'Use trip cancellation to notify passengers and process refunds');
+    }
+    if (updates.busId && updates.busId !== trip.busId) {
+      throw new ApiError(409, 'Create a new schedule when changing the bus and its seat layout');
+    }
+    if (updates.inspectorUserId) {
+      const inspector = await User.findByPk(updates.inspectorUserId);
+      if (inspector?.role !== USER_ROLES.INSPECTOR || inspector.status !== 'ACTIVE') {
+        throw new ApiError(400, 'Select an active inspector');
+      }
+    }
     const confirmedCount = await Booking.count({
       where: { tripId: trip.id, status: BOOKING_STATUS.CONFIRMED }
     });
@@ -542,10 +554,19 @@ export class OperatorService {
     }
 
     return sequelize.transaction(async (transaction) => {
-      if (updates.busId || updates.departureTime || updates.arrivalTime) {
+      const priorUpdate = trip.updatedAt.getTime();
+      await trip.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if (trip.updatedAt.getTime() !== priorUpdate || trip.status === TRIP_STATUS.CANCELLED) {
+        throw new ApiError(409, 'This schedule changed. Refresh before editing.');
+      }
+      if ((updates.departureTime || updates.arrivalTime) && await Booking.count({
+        where: { tripId, status: [BOOKING_STATUS.PENDING_PAYMENT, BOOKING_STATUS.CONFIRMED] }, transaction
+      })) throw new ApiError(409, 'Cannot move a trip with active reservations');
+      if (updates.busId || updates.departureTime || updates.arrivalTime || updates.inspectorUserId) {
         const overlap = await this.trips.findOverlappingTrip(
           {
             busId: nextBusId,
+            inspectorUserId: updates.inspectorUserId === undefined ? trip.inspectorUserId : updates.inspectorUserId,
             departureTime: nextDeparture,
             arrivalTime: nextArrival,
             excludeTripId: trip.id
@@ -555,7 +576,7 @@ export class OperatorService {
         if (overlap) {
           throw new ApiError(
             HTTP_STATUS.CONFLICT,
-            'Updated schedule overlaps another trip on the same bus',
+            'Updated schedule overlaps an assigned bus or inspector',
             { code: 'TRIP_SCHEDULE_OVERLAP' }
           );
         }
@@ -693,6 +714,21 @@ export class OperatorService {
     });
 
     return this.trips.findDetailsById(trip.id);
+  }
+
+  async getTripBookings(user, tripId) {
+    const trip = await this.trips.findByPk(tripId);
+    if (!trip) throw new ApiError(404, 'Trip not found');
+    await this.assertOperatorAccess(user, trip.operatorId);
+    return Booking.findAll({
+      where: { tripId },
+      attributes: ['id','bookingReference','passengerName','totalAmountMinor','currency','status','createdAt'],
+      include: [
+        { model: BookingSeat, as: 'bookingSeats', attributes: ['seatNumber','travelerName'] },
+        { model: Payment, as: 'payments', attributes: ['status','createdAt'] }
+      ],
+      order: [['createdAt', 'DESC']]
+    });
   }
 
   async getPassengerManifest(user, tripId) {

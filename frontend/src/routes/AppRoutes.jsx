@@ -126,6 +126,9 @@ const OperatorTripsPage = lazy(() =>
 const OperatorFaresPage = lazy(() =>
   import('../pages/operator/OperatorDashboardPage.jsx').then((m) => ({ default: m.OperatorFaresPage }))
 );
+const OperatorBookingsPage = lazy(() =>
+  import('../pages/operator/OperatorPages.jsx').then(m => ({ default: m.OperatorBookingsPage }))
+);
 const OperatorManifestsPage = lazy(() =>
   import('../pages/operator/OperatorDashboardPage.jsx').then((m) => ({ default: m.OperatorManifestsPage }))
 );
@@ -272,7 +275,7 @@ export function AppRoutes() {
         <Route path={APP_ROUTES.OPERATOR_ROUTES} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorRoutesPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_TRIPS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorTripsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_FARES} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorFaresPage /></ProtectedRoute>} />
-        <Route path={APP_ROUTES.OPERATOR_BOOKINGS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorManifestsPage /></ProtectedRoute>} />
+        <Route path={APP_ROUTES.OPERATOR_BOOKINGS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorBookingsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_MANIFESTS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorManifestsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_STAFF} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorStaffPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_REPORTS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorReportsPage /></ProtectedRoute>} />
