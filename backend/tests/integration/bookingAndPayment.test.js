@@ -275,6 +275,17 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
     const ticketCount = await Ticket.count({ where: { bookingId: booking.id } });
     expect(ticketCount).toBe(2);
 
+    const moves = pickedSeatIds.map((from,i) => ({ from, to: availableSeats[i + 2].id }));
+    const exchange = () => request(app).post('/api/v1/bookings/' + booking.id + '/exchange')
+      .set('Authorization', 'Bearer ' + passengerToken).send({ tripId: testTripId, moves });
+    const previousTokens = (await Ticket.findAll({ where: { bookingId: booking.id } })).map(t => t.tokenId);
+    await exchange().expect(200);
+    await exchange().expect(409);
+    const changedTickets = await Ticket.findAll({ where: { bookingId: booking.id } });
+    expect(changedTickets.every(t => !previousTokens.includes(t.tokenId))).toBe(true);
+    expect((await TripSeat.findByPk(moves[0].from)).status).toBe('AVAILABLE');
+    expect((await TripSeat.findByPk(moves[0].to)).status).toBe('BOOKED');
+
     // Operator raises future fare price -> confirmed booking keeps original snapshot total
     await request(app)
       .post('/api/v1/operator/fares')

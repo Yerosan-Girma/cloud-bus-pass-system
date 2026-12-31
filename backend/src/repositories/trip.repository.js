@@ -123,6 +123,7 @@ export class TripRepository extends BaseRepository {
   }
 
   async searchPublic({
+    routeId = null,
     origin = null,
     destination = null,
     travelDate = null,
@@ -139,6 +140,7 @@ export class TripRepository extends BaseRepository {
       availableSeats: { [Op.gte]: Number(minSeats || 1) }
     };
 
+    if (routeId) where.routeId = routeId;
     if (operatorId) where.operatorId = operatorId;
 
     if (travelDate) {
@@ -152,7 +154,10 @@ export class TripRepository extends BaseRepository {
       } else if (departurePeriod === 'EVENING') {
         dayStart.setUTCHours(18, 0, 0, 0);
       }
-      where.departureTime = { [Op.between]: [dayStart, dayEnd] };
+      if (!Number.isFinite(dayStart.getTime()) || dayEnd < new Date()) {
+        return { items: [], meta: { total: 0, page, limit, totalPages: 1 } };
+      }
+      where.departureTime = { [Op.between]: [new Date(Math.max(Date.now(), dayStart.getTime())), dayEnd] };
     } else {
       where.departureTime = { [Op.gte]: new Date() };
     }

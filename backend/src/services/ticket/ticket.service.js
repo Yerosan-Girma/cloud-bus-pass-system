@@ -395,7 +395,7 @@ export class TicketService {
       const booking = await Booking.findByPk(ticket.bookingId, { transaction });
       const now = new Date();
 
-      if (presentedTokenId && ticket.tokenId !== presentedTokenId) {
+      if (ticket.tripId !== lookupTicket.tripId || (presentedTokenId && ticket.tokenId !== presentedTokenId)) {
         return {
           ok: false,
           httpStatus: HTTP_STATUS.CONFLICT,

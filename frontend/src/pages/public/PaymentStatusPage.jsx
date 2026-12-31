@@ -34,11 +34,24 @@ const STEPS = [
 ];
 
 export function PaymentStatusPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const bookingId = searchParams.get('bookingId');
   const paymentId = searchParams.get('paymentId');
   const toast = useToast();
   const [simulating, setSimulating] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryKey, setRetryKey] = useState(() => makeIdempotencyKey('pay'));
+  async function retryPayment() {
+    setRetrying(true);
+    try {
+      const result = await paymentService.initiatePayment({ bookingId, idempotencyKey: retryKey });
+      setSearchParams({ bookingId, paymentId: result.payment.id }, { replace: true });
+      setRetryKey(makeIdempotencyKey('pay'));
+      await bookingQuery.refetch();
+    } catch (err) {
+      toast.error(err.message);
+    } finally { setRetrying(false); }
+  }
   const [lastWebhookNote, setLastWebhookNote] = useState('');
   const [lastSucceededEventId] = useState(() => makeIdempotencyKey('wh'));
   const [remainingSec, setRemainingSec] = useState(null);
@@ -280,6 +293,10 @@ export function PaymentStatusPage() {
             </div>
           )}
 
+          {booking?.status === 'PENDING_PAYMENT' && !isExpired && !paymentQuery.isLoading &&
+            (isFailed || !resolvedPaymentId) && (
+            <Button loading={retrying} onClick={retryPayment}>{isFailed ? 'Retry payment' : 'Start payment'}</Button>
+          )}
           {/* Dedicated Payment State Banners */}
           {isFailed && (
             <div className="mt-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-900">
@@ -321,7 +338,7 @@ export function PaymentStatusPage() {
           )}
 
           {/* Chapa Checkout Redirect (only if Chapa provider active) */}
-          {payment?.provider === 'chapa' && payment?.metadata?.checkoutUrl && !isConfirmed && (
+          {payment?.provider === 'chapa' && payment?.metadata?.checkoutUrl && !isConfirmed && !isFailed && !isExpired && (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] p-5">
               <div className="flex items-start gap-3">
                 <CreditCard className="mt-0.5 h-5 w-5 text-[#0F766E]" />

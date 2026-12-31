@@ -461,7 +461,10 @@ export function PassengerOverviewPage() {
   );
 }
 
+import { ExchangeDialog } from './ExchangeDialog.jsx';
+
 export function PassengerBookingsPage() {
+  const [exchange, setExchange] = useState(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
@@ -484,8 +487,9 @@ export function PassengerBookingsPage() {
 
   const filtered = useMemo(() => {
     return bookings.filter((b) => {
-      if (statusFilter === 'UPCOMING' && !['CONFIRMED', 'PENDING_PAYMENT'].includes(b.status)) return false;
-      if (statusFilter === 'COMPLETED' && !['EXPIRED', 'CONFIRMED'].includes(b.status)) return false;
+      if (statusFilter === 'UPCOMING' && (!['CONFIRMED', 'PENDING_PAYMENT'].includes(b.status) ||
+          new Date(b.trip?.departureTime) <= new Date() || (b.status === 'PENDING_PAYMENT' && new Date(b.expiresAt) <= new Date()))) return false;
+      if (statusFilter === 'COMPLETED' && !(b.status === 'CONFIRMED' && new Date(b.trip?.arrivalTime) <= new Date())) return false;
       if (statusFilter === 'CANCELLED' && !['CANCELLED', 'REFUND_PENDING', 'REFUNDED'].includes(b.status)) return false;
       if (statusFilter === 'EXPIRED' && b.status !== 'EXPIRED') return false;
       if (dateFilter) {
@@ -635,6 +639,8 @@ export function PassengerBookingsPage() {
                       Complete Payment
                     </Button>
                   )}
+                  {b.status === 'CONFIRMED' && b.trip?.status === 'SCHEDULED' && new Date(b.trip.departureTime) > new Date() &&
+                    <Button size="sm" variant="outline" onClick={() => setExchange(b)}>Change seats or departure</Button>}
                   {b.tickets?.[0] && b.status === 'CONFIRMED' && (
                     <Link to={`/passenger/tickets/${b.tickets[0].id}`}>
                       <Button size="sm">View Ticket</Button>
@@ -667,6 +673,11 @@ export function PassengerBookingsPage() {
         </div>
       </div>
 
+      {exchange && <ExchangeDialog booking={exchange} close={() => setExchange(null)} onSaved={() => {
+        setExchange(null);
+        invalidateAll();
+        toast.success('Reservation updated. Use your new tickets.');
+      }}/>}
       {/* Booking Details Modal */}
       <ModalDialog
         open={Boolean(detailBooking)}
