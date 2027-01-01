@@ -11,6 +11,8 @@ export function defineUserModel(sequelize) {
       fullName: { type: DataTypes.STRING(150), allowNull: false },
       role: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PASSENGER' },
       status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'ACTIVE' },
+      verificationHash: { type: DataTypes.STRING(64), allowNull: true },
+      verificationExpiresAt: { type: DataTypes.DATE, allowNull: true },
       emailVerifiedAt: { type: DataTypes.DATE, allowNull: true },
       passwordResetTokenHash: { type: DataTypes.STRING(128), allowNull: true },
       passwordResetExpiresAt: { type: DataTypes.DATE, allowNull: true },
@@ -23,7 +25,7 @@ export function defineUserModel(sequelize) {
       timestamps: true,
       underscored: true,
       defaultScope: {
-        attributes: { exclude: ['passwordHash', 'passwordResetTokenHash'] }
+        attributes: { exclude: ['passwordHash', 'passwordResetTokenHash', 'verificationHash', 'verificationExpiresAt'] }
       },
       scopes: {
         withSecrets: { attributes: {} }

@@ -14,7 +14,7 @@ export function startLiveUpdates() {
   let retry;
   let client;
   async function connect() {
-    client = new pg.Client({ connectionString: env.databaseUrl, keepAlive: true });
+    client = new pg.Client({ connectionString: env.databaseUrl, keepAlive: true, ...(env.isProduction ? { ssl: { rejectUnauthorized: true } } : {}) });
     function disconnected() {
       connected = false;
       if (stopped || retry) return;

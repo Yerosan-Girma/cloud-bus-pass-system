@@ -27,6 +27,9 @@ export const authService = {
     const { data } = await apiClient.patch('/auth/me', payload);
     return data.data.user;
   },
+  async verifyEmail(code) {
+    return code ? apiClient.post('/auth/verification/confirm', { code }) : apiClient.post('/auth/verification');
+  },
   async forgotPassword(email) {
     const { data } = await apiClient.post('/auth/forgot-password', { email });
     return data;

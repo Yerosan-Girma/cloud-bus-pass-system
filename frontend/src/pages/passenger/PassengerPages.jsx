@@ -1379,6 +1379,21 @@ export function PassengerProfilePage() {
     .join('')
     .toUpperCase();
 
+  const [code, setCode] = useState('');
+  const [sending, setSending] = useState(false);
+  async function verifyEmail(confirm) {
+    setSending(true);
+    try {
+      await authService.verifyEmail(confirm ? code.trim() : null);
+      if (confirm) setUser(await authService.getMe());
+      toast.success(confirm ? 'Email verified' : 'Check your email for a code valid for 15 minutes');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function saveProfile(e) {
     e.preventDefault();
     setSavingProfile(true);
@@ -1434,8 +1449,15 @@ export function PassengerProfilePage() {
                 </div>
               </div>
 
+              {!user?.emailVerifiedAt && (
+                <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+                  <Button type="button" variant="outline" disabled={sending} onClick={() => verifyEmail(false)}>Send verification code</Button>
+                  <TextInput aria-label="Email verification code" placeholder="16-character code" value={code} maxLength={16} onChange={e => setCode(e.target.value)} />
+                  <Button type="button" disabled={sending || code.trim().length !== 16} onClick={() => verifyEmail(true)}>Verify email</Button>
+                </div>
+              )}
               <form onSubmit={saveProfile} className="space-y-4">
-                <FormField id="prof-email" label="Email Address (Verified)" hint="Contact support to change account email.">
+                <FormField id="prof-email" label={user?.emailVerifiedAt ? 'Email Address (Verified)' : 'Email Address (Unverified)'} hint="Contact support to change account email.">
                   <TextInput id="prof-email" disabled value={user?.email || ''} />
                 </FormField>
                 <FormField id="prof-name" label="Full Name" required>

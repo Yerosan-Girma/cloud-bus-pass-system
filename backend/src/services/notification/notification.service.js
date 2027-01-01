@@ -2,7 +2,7 @@ import { Notification, User } from '../../models/index.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { HTTP_STATUS } from '../../constants/index.js';
 import { logger } from '../../config/logger.js';
-import { env } from '../../config/environment.js';
+import { sendEmail, emailEnabled } from '../../integrations/aws/email.js';
 import { dynamodbService } from '../../integrations/aws/dynamodb.service.js';
 
 export class NotificationService {
@@ -65,10 +65,7 @@ export class NotificationService {
    * real paid SMS or external email during automated local tests.
    */
   async dispatchPendingForUserEvent({ userId, eventType, payload = {} }) {
-    const smsEnabled = process.env.ENABLE_SMS_NOTIFICATIONS === 'true' && env.isProduction;
-    const emailEnabled = Boolean(process.env.EMAIL_PROVIDER) && process.env.EMAIL_PROVIDER !== 'mock' && !env.isTest;
-
-    const user = userId ? await User.findByPk(userId, { attributes: ['id', 'email', 'phone', 'fullName'] }) : null;
+    const user = userId ? await User.findByPk(userId, { attributes: ['email', 'emailVerifiedAt'] }) : null;
     const pending = userId
       ? await Notification.findAll({
           where: { userId, dispatchedAt: null },
@@ -78,15 +75,9 @@ export class NotificationService {
 
     for (const notif of pending) {
       const channels = ['IN_APP'];
-      if (emailEnabled && user?.email) {
+      if (emailEnabled() && user?.emailVerifiedAt) {
+        await sendEmail(user.email, 'BusGo account update', 'You have a new notification. Sign in to BusGo to read it.');
         channels.push('EMAIL');
-        logger.info('Notification email dispatched', {
-          notificationId: notif.id,
-          eventType: notif.eventType
-        });
-      }
-      if (smsEnabled && user?.phone) {
-        channels.push('SMS');
       }
 
       await notif.update({ dispatchedAt: new Date() });
@@ -108,7 +99,7 @@ export class NotificationService {
       userId,
       eventType,
       dispatchedCount: pending.length,
-      smsSkippedByCostGuard: !smsEnabled,
+      smsSkippedByCostGuard: true,
       payloadSummary: Boolean(payload)
     };
   }

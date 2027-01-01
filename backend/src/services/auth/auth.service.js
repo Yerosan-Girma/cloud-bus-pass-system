@@ -1,3 +1,6 @@
+import { Op } from 'sequelize';
+import { sendEmail, emailEnabled } from '../../integrations/aws/email.js';
+import { logger } from '../../config/logger.js';
 import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { sequelize, User } from '../../models/index.js';
@@ -379,6 +382,30 @@ export class AuthService {
     return { loggedOut: true };
   }
 
+  async requestVerification(userId, deliver = sendEmail) {
+    const user = await this.users.findByPk(userId);
+    if (!user || user.emailVerifiedAt) throw new ApiError(409, 'Email already verified or unavailable');
+    const code = generateOpaqueToken(8);
+    await user.update({
+      verificationHash: sha256Hex(user.email + ':' + code),
+      verificationExpiresAt: new Date(Date.now() + 15 * 60000)
+    });
+    await deliver(user.email, 'Verify your BusGo email', 'Enter this code in Profile within 15 minutes: ' + code);
+  }
+
+  async verifyEmail(userId, code) {
+    const user = await this.users.findByPk(userId);
+    if (!user) throw new ApiError(404, 'Account unavailable');
+    const [updated] = await User.update({
+      emailVerifiedAt: new Date(), verificationHash: null, verificationExpiresAt: null
+    }, { where: {
+      id: userId, email: user.email, emailVerifiedAt: null,
+      verificationHash: sha256Hex(user.email + ':' + code),
+      verificationExpiresAt: { [Op.gt]: new Date() }
+    } });
+    if (!updated) throw new ApiError(400, 'Invalid or expired verification code');
+  }
+
   async forgotPassword({ email }, context = {}) {
     const normalizedEmail = String(email).trim().toLowerCase();
     const user = await this.users.findByEmailWithSecrets(normalizedEmail);
@@ -432,6 +459,11 @@ export class AuthService {
 
     if (typeof this.onPasswordResetToken === 'function') {
       await this.onPasswordResetToken({ userId: user.id, email: user.email, token: rawToken, expiresAt });
+    } else if (emailEnabled()) {
+      const link = new URL('/auth/reset-password', env.frontendUrl);
+      link.hash = 'token=' + rawToken;
+      await sendEmail(user.email, 'Reset your BusGo password', 'Open this link within 30 minutes: ' + link.href)
+        .catch(() => logger.warn('Password reset delivery failed', { userId: user.id }));
     }
 
     return { resetInitiated: true };
@@ -439,7 +471,7 @@ export class AuthService {
 
   async resetPassword({ token, newPassword }, context = {}) {
     const tokenHash = sha256Hex(token);
-    const user = await this.users.findByResetTokenHash(tokenHash);
+    let user = await this.users.findByResetTokenHash(tokenHash);
 
     if (!user) {
       throw new ApiError(HTTP_STATUS.BAD_REQUEST, 'Invalid or expired password reset token', {
@@ -450,6 +482,8 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(newPassword, this.getBcryptRounds());
 
     await sequelize.transaction(async (transaction) => {
+      user = await this.users.findByResetTokenHash(tokenHash, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!user) throw new ApiError(400, 'Invalid or expired password reset token');
       await user.update(
         {
           passwordHash,

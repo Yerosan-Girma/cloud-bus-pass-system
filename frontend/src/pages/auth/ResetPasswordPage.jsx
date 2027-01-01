@@ -17,7 +17,7 @@ import {
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
-  const initialToken = searchParams.get('token') || '';
+  const initialToken = new URLSearchParams(window.location.hash.slice(1)).get('token') || searchParams.get('token') || '';
   const toast = useToast();
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
