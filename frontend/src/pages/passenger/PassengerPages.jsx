@@ -41,7 +41,7 @@ import { StatSummaryCard } from '../../components/dashboard/StatSummaryCard.jsx'
 import { DigitalTicketCard } from '../../components/tickets/DigitalTicketCard.jsx';
 import { DigitalPassCard } from '../../components/passes/DigitalPassCard.jsx';
 import { RouteTimeline } from '../../components/booking/RouteTimeline.jsx';
-import { formatMoney, formatUtcDateTime, makeIdempotencyKey } from '../../utils/formatCurrency.js';
+import { formatAddisDateKey, formatMoney, formatUtcDateTime } from '../../utils/formatCurrency.js';
 
 export function usePassengerActions() {
   const toast = useToast();
@@ -65,7 +65,9 @@ export function usePassengerActions() {
         window.open(info.downloadUrl, '_blank', 'noopener,noreferrer');
       } else {
         const blob = await ticketService.downloadPdfBlob(ticket.id);
-        window.open(URL.createObjectURL(blob), '_blank', 'noopener,noreferrer');
+        const objectUrl = URL.createObjectURL(blob);
+        window.open(objectUrl, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
       }
       toast.success('Ticket PDF ready');
     } catch (err) {
@@ -493,7 +495,7 @@ export function PassengerBookingsPage() {
       if (statusFilter === 'CANCELLED' && !['CANCELLED', 'REFUND_PENDING', 'REFUNDED'].includes(b.status)) return false;
       if (statusFilter === 'EXPIRED' && b.status !== 'EXPIRED') return false;
       if (dateFilter) {
-        const dep = b.trip?.departureTime ? new Date(b.trip.departureTime).toISOString().slice(0, 10) : '';
+        const dep = formatAddisDateKey(b.trip?.departureTime);
         if (dep !== dateFilter) return false;
       }
       if (searchTerm.trim()) {
@@ -562,6 +564,7 @@ export function PassengerBookingsPage() {
               {[
                 ['ALL', 'All'],
                 ['UPCOMING', 'Upcoming'],
+                ['COMPLETED', 'Completed'],
                 ['CANCELLED', 'Cancelled & Refunds'],
                 ['EXPIRED', 'Expired']
               ].map(([id, label]) => (
@@ -948,6 +951,7 @@ export function DigitalTicketDetailPage() {
 export function PassengerPassesPage() {
   const [filter, setFilter] = useState('ALL');
   const [busyId, setBusyId] = useState(null);
+  const navigate = useNavigate();
   const toast = useToast();
   const { invalidateAll } = usePassengerActions();
 
@@ -977,26 +981,16 @@ export function PassengerPassesPage() {
     }
   }
 
-  async function handleRenew(passId) {
-    setBusyId(passId);
-    try {
-      const res = await passService.renewPass(passId, {
-        idempotencyKey: makeIdempotencyKey('renew'),
-      });
-      if (res.payment?.status !== 'SUCCEEDED') {
-        const url = res.payment?.metadata?.checkoutUrl;
-        if (res.payment?.provider === 'chapa' && url && new URL(url).protocol === 'https:') {
-          window.location.assign(url);
-        } else toast.error('Payment is not confirmed. Check your payments before retrying.');
-        return;
-      }
-      toast.success('Bus pass renewed!');
-      await invalidateAll();
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setBusyId(null);
-    }
+  function handleRenew(passId) {
+    navigate(`${APP_ROUTES.PASS_CHECKOUT}?renewPassId=${encodeURIComponent(passId)}`);
+  }
+
+  function handleCompletePayment(busPass) {
+    const latestPayment = (busPass.payments || [])[0];
+    const query = latestPayment?.id
+      ? `?passId=${encodeURIComponent(busPass.id)}&paymentId=${encodeURIComponent(latestPayment.id)}`
+      : `?passId=${encodeURIComponent(busPass.id)}`;
+    navigate(`${APP_ROUTES.PAYMENT_STATUS}${query}`);
   }
 
   return (
@@ -1057,6 +1051,7 @@ export function PassengerPassesPage() {
               busy={busyId === p.id}
               onActivate={handleActivate}
               onRenew={handleRenew}
+              onCompletePayment={handleCompletePayment}
             />
             <details className="rounded-xl border bg-white p-4 text-sm">
               <summary className="cursor-pointer font-semibold">Ride history · latest 20</summary>
@@ -1072,17 +1067,39 @@ export function PassengerPassesPage() {
 }
 
 export function PassengerPaymentsPage() {
+  const navigate = useNavigate();
   const paymentsQ = useQuery({
     queryKey: ['my-payments'],
     queryFn: () => paymentService.listMyPayments({ limit: 50 })
   });
   const payments = paymentsQ.data?.data || [];
 
+  function openPaymentStatus(r) {
+    const params = new URLSearchParams();
+    if (r.bookingId) params.set('bookingId', r.bookingId);
+    if (r.busPassId) params.set('passId', r.busPassId);
+    params.set('paymentId', r.id);
+    navigate(`${APP_ROUTES.PAYMENT_STATUS}?${params.toString()}`);
+  }
+
   const columns = [
     {
       key: 'paymentReference',
       label: 'Reference',
       render: (r) => <span className="font-mono text-xs font-bold">{r.paymentReference}</span>
+    },
+    {
+      key: 'target',
+      label: 'For',
+      render: (r) => (
+        <span className="text-xs text-[#475569]">
+          {r.busPass
+            ? `Pass ${r.busPass.passReference}`
+            : r.booking
+              ? `Booking ${r.booking.bookingReference}`
+              : 'Transit order'}
+        </span>
+      )
     },
     {
       key: 'provider',
@@ -1103,6 +1120,20 @@ export function PassengerPaymentsPage() {
       key: 'status',
       label: 'Status',
       render: (r) => <StatusBadge status={r.status} />
+    },
+    {
+      key: 'actions',
+      label: 'Action',
+      render: (r) =>
+        ['INITIATED', 'PENDING', 'FAILED'].includes(r.status) ? (
+          <Button size="sm" onClick={() => openPaymentStatus(r)}>
+            {r.status === 'FAILED' ? 'Retry Payment' : 'Complete Payment'}
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" onClick={() => openPaymentStatus(r)}>
+            View Receipt
+          </Button>
+        )
     }
   ];
 
@@ -1139,6 +1170,14 @@ export function PassengerPaymentsPage() {
                     <strong className="text-sm text-[#0F172A]">{formatMoney(r.amountMinor, r.currency)}</strong>
                   </div>
                   <p className="text-[11px] text-[#64748B]">{formatUtcDateTime(r.paidAt || r.createdAt)}</p>
+                  <Button
+                    size="sm"
+                    variant={['INITIATED', 'PENDING', 'FAILED'].includes(r.status) ? 'primary' : 'outline'}
+                    className="w-full"
+                    onClick={() => openPaymentStatus(r)}
+                  >
+                    {['INITIATED', 'PENDING', 'FAILED'].includes(r.status) ? 'Complete / Retry Payment' : 'View Receipt'}
+                  </Button>
                 </div>
               )}
             />
@@ -1469,10 +1508,10 @@ export function PassengerProfilePage() {
                     onChange={(e) => setFullName(e.target.value)}
                   />
                 </FormField>
-                <FormField id="prof-phone" label="Phone Number" required>
+                <FormField id="prof-phone" label="Phone Number (Optional)">
                   <TextInput
                     id="prof-phone"
-                    required
+                    placeholder="+251911000000"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                   />
@@ -1540,8 +1579,8 @@ export function PassengerProfilePage() {
                     variant="danger"
                     className="w-full"
                     onClick={async () => {
+                      navigate(APP_ROUTES.HOME, { replace: true });
                       await logout();
-                      navigate(APP_ROUTES.HOME);
                     }}
                   >
                     Sign Out of Current Session

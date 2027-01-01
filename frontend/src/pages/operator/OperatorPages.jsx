@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
@@ -17,7 +17,7 @@ import {
   Users
 } from 'lucide-react';
 import { APP_ROUTES, TRIP_STATUS } from '../../constants/index.js';
-import { authService, notificationService, operatorService, tripService } from '../../services/apiServices.js';
+import { notificationService, operatorService, tripService } from '../../services/apiServices.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { OperatorLayout } from '../../components/layout/RoleLayouts.jsx';
@@ -27,11 +27,12 @@ import { DataTable, Pagination } from '../../components/common/DataTable.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { ConfirmDialog, ModalDialog } from '../../components/common/RadixPrimitives.jsx';
 import { EmptyState, ErrorAlert, SkeletonBlock } from '../../components/common/UiFeedback.jsx';
-import { FormField, PasswordInput, SearchInput, SelectInput, TextInput } from '../../components/forms/FormControls.jsx';
+import { FormField, SearchInput, SelectInput, TextInput } from '../../components/forms/FormControls.jsx';
+import { ProfileSettingsCards } from '../../components/dashboard/ProfileSettingsCards.jsx';
 import { StatSummaryCard } from '../../components/dashboard/StatSummaryCard.jsx';
 import { BreakdownPieChart, RevenueBarChart, TrendAreaChart } from '../../components/charts/AnalyticsCharts.jsx';
 import { RouteTimeline } from '../../components/booking/RouteTimeline.jsx';
-import { formatMoney, formatUtcDateTime } from '../../utils/formatCurrency.js';
+import { formatAddisDateKey, formatMoney, formatUtcDateTime } from '../../utils/formatCurrency.js';
 import { formatDurationMinutes } from '../../utils/transitHelpers.js';
 
 function useOperatorQueries() {
@@ -948,7 +949,7 @@ export function OperatorTripsPage() {
   const groupedByDate = useMemo(() => {
     const map = new Map();
     for (const t of trips) {
-      const dateKey = t.departureTime ? new Date(t.departureTime).toISOString().slice(0, 10) : 'Unscheduled';
+      const dateKey = t.departureTime ? formatAddisDateKey(t.departureTime) : 'Unscheduled';
       if (!map.has(dateKey)) map.set(dateKey, []);
       map.get(dateKey).push(t);
     }
@@ -1449,16 +1450,17 @@ export function OperatorManifestsPage() {
   });
 
   function exportCsv() {
+    const csvCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const csv = [
       'BookingRef,PassengerName,Phone,Seats,Amount,TicketStatuses',
       ...rows.map((b) =>
         [
-          b.bookingReference,
-          `"${b.passengerName}"`,
-          b.passengerPhone,
-          `"${(b.bookingSeats || []).map((s) => s.seatNumber).join(' ')}"`,
+          csvCell(b.bookingReference),
+          csvCell(b.passengerName),
+          csvCell(b.passengerPhone),
+          csvCell((b.bookingSeats || []).map((s) => s.seatNumber).join(' ')),
           b.totalAmountMinor,
-          `"${(b.tickets || []).map((t) => `${t.seatNumber}:${t.status}`).join(' ')}"`
+          csvCell((b.tickets || []).map((t) => `${t.seatNumber}:${t.status}`).join(' '))
         ].join(',')
       )
     ].join('\n');
@@ -1528,15 +1530,18 @@ export function OperatorManifestsPage() {
 export function OperatorStaffPage() {
   const { staffQ, refreshAll } = useOperatorQueries();
   const toast = useToast();
-  const [form, setForm] = useState({ userId: '', staffRole: 'INSPECTOR' });
+  const [form, setForm] = useState({ email: '', staffRole: 'INSPECTOR' });
   const staff = staffQ.data || [];
 
   async function assign(e) {
     e.preventDefault();
     try {
-      await operatorService.assignStaff(form);
+      await operatorService.assignStaff({
+        email: form.email.trim(),
+        staffRole: form.staffRole
+      });
       toast.success('Staff assignment updated');
-      setForm({ userId: '', staffRole: 'INSPECTOR' });
+      setForm({ email: '', staffRole: 'INSPECTOR' });
       await refreshAll();
     } catch (err) {
       toast.error(err.message);
@@ -1548,14 +1553,26 @@ export function OperatorStaffPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-page-heading font-heading text-[#0F172A]">Staff &amp; Inspectors</h1>
-          <p className="text-sm text-[#64748B]">Manage dispatchers, managers, and boarding inspectors linked to your organization.</p>
+          <p className="text-sm text-[#64748B]">Assign boarding inspectors and dispatchers to your operator organization by email.</p>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
           <Card title="Assign Staff Member" className="lg:col-span-4 h-fit">
             <form onSubmit={assign} className="space-y-3 text-xs">
-              <FormField id="st-uid" label="User UUID" required>
-                <TextInput id="st-uid" required placeholder="User UUID" className="font-mono" value={form.userId} onChange={(e) => setForm((f) => ({ ...f, userId: e.target.value }))} />
+              <FormField
+                id="st-email"
+                label="Staff Email Address"
+                hint="User must already exist in BusGo Cloud with their staff role."
+                required
+              >
+                <TextInput
+                  id="st-email"
+                  type="email"
+                  required
+                  placeholder="inspector@example.com"
+                  value={form.email}
+                  onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                />
               </FormField>
               <FormField id="st-role" label="Staff Role">
                 <SelectInput id="st-role" value={form.staffRole} onChange={(e) => setForm((f) => ({ ...f, staffRole: e.target.value }))}>
@@ -1699,12 +1716,8 @@ export function OperatorNotificationsPage() {
 }
 
 export function OperatorSettingsPage() {
-  const { user, setUser, logout } = useAuth();
-  const toast = useToast();
-  const [fullName, setFullName] = useState(user?.fullName || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
+  const { logout } = useAuth();
+  const navigate = useNavigate();
 
   return (
     <OperatorLayout>
@@ -1712,61 +1725,20 @@ export function OperatorSettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-page-heading font-heading text-[#0F172A]">Operator Settings</h1>
-            <p className="text-sm text-[#64748B]">Manage operator contact profile and account security.</p>
+            <p className="text-sm text-[#64748B]">Manage operator contact profile and password security.</p>
           </div>
-          <Button variant="danger" size="sm" onClick={() => logout()}>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={async () => {
+              navigate(APP_ROUTES.HOME, { replace: true });
+              await logout();
+            }}
+          >
             Sign Out
           </Button>
         </div>
-        <div className="grid gap-6 md:grid-cols-2">
-        <Card title="Operator Account Profile">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                const updated = await authService.updateMe({ fullName, phone });
-                setUser(updated);
-                toast.success('Profile saved');
-              } catch (err) {
-                toast.error(err.message);
-              }
-            }}
-            className="space-y-4"
-          >
-            <FormField id="op-name" label="Full Name">
-              <TextInput id="op-name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-            </FormField>
-            <FormField id="op-phone" label="Phone">
-              <TextInput id="op-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </FormField>
-            <Button type="submit">Save Profile</Button>
-          </form>
-        </Card>
-        <Card title="Security Password">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await authService.updateMe({ currentPassword, newPassword });
-                setCurrentPassword('');
-                setNewPassword('');
-                toast.success('Password updated');
-              } catch (err) {
-                toast.error(err.message);
-              }
-            }}
-            className="space-y-4"
-          >
-            <FormField id="op-cp" label="Current Password">
-              <PasswordInput id="op-cp" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-            </FormField>
-            <FormField id="op-np" label="New Password">
-              <PasswordInput id="op-np" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-            </FormField>
-            <Button type="submit" variant="secondary">Update Password</Button>
-          </form>
-        </Card>
-      </div>
+        <ProfileSettingsCards idPrefix="op" roleLabel="Operator" />
       </div>
     </OperatorLayout>
   );

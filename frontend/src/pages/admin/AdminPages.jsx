@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
@@ -30,9 +30,9 @@ import {
   TICKET_STATUS,
   USER_ROLES
 } from '../../constants/index.js';
+import { apiClient as noticeClient } from '../../services/apiClient.js';
 import {
   adminService,
-  authService,
   operatorService,
   passService,
   tripService
@@ -55,6 +55,7 @@ import {
 } from '../../components/common/RadixPrimitives.jsx';
 import { EmptyState, ErrorAlert, SkeletonBlock } from '../../components/common/UiFeedback.jsx';
 import { FormField, PasswordInput, SearchInput, SelectInput, TextInput } from '../../components/forms/FormControls.jsx';
+import { ProfileSettingsCards } from '../../components/dashboard/ProfileSettingsCards.jsx';
 import { StatSummaryCard } from '../../components/dashboard/StatSummaryCard.jsx';
 import { BreakdownPieChart, RevenueBarChart, TrendAreaChart } from '../../components/charts/AnalyticsCharts.jsx';
 import { SystemHealthPanel } from '../../features/health/SystemHealthPanel.jsx';
@@ -394,6 +395,18 @@ export function AdminUsersPage() {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [confirmAction, setConfirmAction] = useState(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [provisionResult, setProvisionResult] = useState(null);
+  const [createForm, setCreateForm] = useState({
+    fullName: '',
+    email: '',
+    phone: '',
+    role: USER_ROLES.OPERATOR,
+    password: '',
+    operatorId: '',
+    operatorName: ''
+  });
   const { user: currentUser } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
@@ -409,9 +422,53 @@ export function AdminUsersPage() {
         ...(search ? { search } : {})
       })
   });
+  const opsQ = useQuery({ queryKey: ['admin-operators'], queryFn: () => adminService.listOperators() });
+  const operators = opsQ.data || [];
 
   const users = usersQ.data?.data || [];
   const meta = usersQ.data?.meta || { page: 1, totalPages: 1, total: users.length };
+
+  async function handleCreateUser(e) {
+    e.preventDefault();
+    setCreating(true);
+    setProvisionResult(null);
+    try {
+      const payload = {
+        fullName: createForm.fullName.trim(),
+        email: createForm.email.trim(),
+        role: createForm.role,
+        ...(createForm.phone.trim() ? { phone: createForm.phone.trim() } : {}),
+        ...(createForm.password ? { password: createForm.password } : {}),
+        ...(createForm.operatorId ? { operatorId: createForm.operatorId } : {}),
+        ...(!createForm.operatorId && createForm.role === USER_ROLES.OPERATOR && createForm.operatorName.trim()
+          ? { operatorName: createForm.operatorName.trim() }
+          : {})
+      };
+      const result = await adminService.createUser(payload);
+      toast.success(`Created ${result.user.role} account for ${result.user.email}`);
+      setProvisionResult(result);
+      setCreateForm({
+        fullName: '',
+        email: '',
+        phone: '',
+        role: USER_ROLES.OPERATOR,
+        password: '',
+        operatorId: '',
+        operatorName: ''
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['admin-users'] }),
+        qc.invalidateQueries({ queryKey: ['admin-operators'] })
+      ]);
+      if (!result.temporaryPassword) {
+        setAddModalOpen(false);
+      }
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setCreating(false);
+    }
+  }
 
   async function runUserMutation() {
     if (!confirmAction) return;
@@ -433,9 +490,14 @@ export function AdminUsersPage() {
   return (
     <AdminLayout>
       <div className="space-y-6">
-        <div>
-          <h1 className="text-page-heading font-heading text-[#0F172A]">User Management</h1>
-          <p className="text-sm text-[#64748B]">Search accounts, inspect roles, and suspend or restore account access.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-page-heading font-heading text-[#0F172A]">User Management</h1>
+            <p className="text-sm text-[#64748B]">Add operators and inspectors by email, assign roles, and control account access.</p>
+          </div>
+          <Button onClick={() => { setProvisionResult(null); setAddModalOpen(true); }}>
+            <Plus className="h-4 w-4" /> Add User by Email
+          </Button>
         </div>
 
         <Card padding="sm">
@@ -529,6 +591,114 @@ export function AdminUsersPage() {
         </Card>
       </div>
 
+      <ModalDialog
+        open={addModalOpen}
+        onOpenChange={setAddModalOpen}
+        title="Add User Account"
+        description="Provision an Operator, Inspector, Passenger, or Admin account by email."
+      >
+        {provisionResult?.temporaryPassword && (
+          <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950">
+            <p className="font-bold">Account Created: {provisionResult.user?.email}</p>
+            <p className="mt-1">
+              Share this one-time temporary password cleanly so they can sign in and change it in Profile Settings:
+            </p>
+            <p className="mt-1.5 rounded bg-white px-2.5 py-1.5 font-mono font-bold text-[#0F172A] border border-emerald-200 select-all">
+              {provisionResult.temporaryPassword}
+            </p>
+          </div>
+        )}
+        <form onSubmit={handleCreateUser} className="space-y-3 text-xs">
+          <FormField id="add-u-name" label="Full Name" required>
+            <TextInput
+              id="add-u-name"
+              required
+              minLength={2}
+              placeholder="e.g. Operator Manager"
+              value={createForm.fullName}
+              onChange={(e) => setCreateForm((f) => ({ ...f, fullName: e.target.value }))}
+            />
+          </FormField>
+          <FormField id="add-u-email" label="Email Address" required>
+            <TextInput
+              id="add-u-email"
+              type="email"
+              required
+              placeholder="user@example.com"
+              value={createForm.email}
+              onChange={(e) => setCreateForm((f) => ({ ...f, email: e.target.value }))}
+            />
+          </FormField>
+          <div className="grid grid-cols-2 gap-2">
+            <FormField id="add-u-role" label="Role" required>
+              <SelectInput
+                id="add-u-role"
+                value={createForm.role}
+                onChange={(e) => setCreateForm((f) => ({ ...f, role: e.target.value }))}
+              >
+                <option value={USER_ROLES.OPERATOR}>OPERATOR</option>
+                <option value={USER_ROLES.INSPECTOR}>INSPECTOR</option>
+                <option value={USER_ROLES.PASSENGER}>PASSENGER</option>
+                <option value={USER_ROLES.ADMIN}>ADMIN</option>
+              </SelectInput>
+            </FormField>
+            <FormField id="add-u-phone" label="Phone (Optional)">
+              <TextInput
+                id="add-u-phone"
+                placeholder="+251911000000"
+                value={createForm.phone}
+                onChange={(e) => setCreateForm((f) => ({ ...f, phone: e.target.value }))}
+              />
+            </FormField>
+          </div>
+          <FormField
+            id="add-u-pw"
+            label="Initial Password (Optional)"
+            hint="Minimum 8 chars. Leave blank to auto-generate a temporary password."
+          >
+            <PasswordInput
+              id="add-u-pw"
+              minLength={8}
+              placeholder="Set initial password or leave blank"
+              value={createForm.password}
+              onChange={(e) => setCreateForm((f) => ({ ...f, password: e.target.value }))}
+            />
+          </FormField>
+          {[USER_ROLES.OPERATOR, USER_ROLES.INSPECTOR].includes(createForm.role) && (
+            <FormField
+              id="add-u-op"
+              label="Link to Bus Operator (Recommended)"
+              hint="Operators and Inspectors require a carrier assignment to manage fleet or view departures."
+            >
+              <SelectInput
+                id="add-u-op"
+                value={createForm.operatorId}
+                onChange={(e) => setCreateForm((f) => ({ ...f, operatorId: e.target.value }))}
+              >
+                <option value="">-- Select Operator (or create new below) --</option>
+                {operators.map((op) => (
+                  <option key={op.id} value={op.id}>{op.name} ({op.code})</option>
+                ))}
+              </SelectInput>
+            </FormField>
+          )}
+          {createForm.role === USER_ROLES.OPERATOR && !createForm.operatorId && (
+            <FormField id="add-u-opname" label="New Operator Company Name (Optional)">
+              <TextInput
+                id="add-u-opname"
+                placeholder="e.g. Nile Star Express"
+                value={createForm.operatorName}
+                onChange={(e) => setCreateForm((f) => ({ ...f, operatorName: e.target.value }))}
+              />
+            </FormField>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setAddModalOpen(false)}>Close</Button>
+            <Button type="submit" loading={creating}>Create Account</Button>
+          </div>
+        </form>
+      </ModalDialog>
+
       <ConfirmDialog
         open={Boolean(confirmAction)}
         title={confirmAction?.title || ''}
@@ -545,9 +715,10 @@ export function AdminOperatorsPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const opsQ = useQuery({ queryKey: ['admin-operators'], queryFn: () => adminService.listOperators() });
+  const usersQ = useQuery({ queryKey: ['admin-users-dropdown'], queryFn: () => adminService.listUsers({ limit: 100 }) });
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
-    ownerUserId: '',
+    ownerEmail: '',
     name: '',
     code: '',
     contactEmail: '',
@@ -556,6 +727,7 @@ export function AdminOperatorsPage() {
   });
 
   const operators = opsQ.data || [];
+  const candidateOwners = (usersQ.data?.data || []).filter((u) => [USER_ROLES.OPERATOR, USER_ROLES.PASSENGER, USER_ROLES.ADMIN].includes(u.role));
 
   async function createOp(e) {
     e.preventDefault();
@@ -563,8 +735,11 @@ export function AdminOperatorsPage() {
       await adminService.createOperator(form);
       toast.success(`Operator ${form.name} created`);
       setModalOpen(false);
-      setForm({ ownerUserId: '', name: '', code: '', contactEmail: '', contactPhone: '', licenseNumber: '' });
-      await qc.invalidateQueries({ queryKey: ['admin-operators'] });
+      setForm({ ownerEmail: '', name: '', code: '', contactEmail: '', contactPhone: '', licenseNumber: '' });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['admin-operators'] }),
+        qc.invalidateQueries({ queryKey: ['admin-users'] })
+      ]);
     } catch (err) {
       toast.error(err.message);
     }
@@ -618,8 +793,21 @@ export function AdminOperatorsPage() {
 
       <ModalDialog open={modalOpen} onOpenChange={setModalOpen} title="Register Bus Operator">
         <form onSubmit={createOp} className="space-y-3 text-xs">
-          <FormField id="op-owner" label="Owner User UUID" required>
-            <TextInput id="op-owner" required className="font-mono" value={form.ownerUserId} onChange={(e) => setForm((f) => ({ ...f, ownerUserId: e.target.value }))} />
+          <FormField id="op-owner" label="Owner Account Email" required>
+            <TextInput
+              id="op-owner"
+              type="email"
+              list="op-owner-suggestions"
+              required
+              placeholder="operator@example.com"
+              value={form.ownerEmail}
+              onChange={(e) => setForm((f) => ({ ...f, ownerEmail: e.target.value }))}
+            />
+            <datalist id="op-owner-suggestions">
+              {candidateOwners.map((u) => (
+                <option key={u.id} value={u.email}>{`${u.fullName} (${u.role})`}</option>
+              ))}
+            </datalist>
           </FormField>
           <FormField id="op-nm" label="Company Name" required>
             <TextInput id="op-nm" required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
@@ -1385,9 +1573,9 @@ export function AdminPassesPage() {
                         render: (p) => <span className="font-mono text-xs font-semibold">{p.remainingRides == null ? 'Unlimited' : p.remainingRides}</span>
                       },
                       {
-                        key: 'validUntil',
+                        key: 'expiresAt',
                         label: 'Expires',
-                        render: (p) => <span className="text-xs text-[#64748B]">{p.validUntil ? formatUtcDateTime(p.validUntil) : 'On first use'}</span>
+                        render: (p) => <span className="text-xs text-[#64748B]">{p.expiresAt ? formatUtcDateTime(p.expiresAt) : 'On first use'}</span>
                       },
                       { key: 'status', label: 'Status', render: (p) => <StatusBadge status={p.status} /> },
                       {
@@ -2032,10 +2220,11 @@ export function AdminMonitoringPage() {
   );
 }
 
-import { apiClient as noticeClient } from '../../services/apiClient.js';
-
 export function AdminSettingsPage() {
+  const navigate = useNavigate();
   const cache = useQueryClient();
+  const { logout } = useAuth();
+  const toast = useToast();
   const [notice, setNotice] = useState(null);
   const current = useQuery({ queryKey: ['service-notice'], queryFn: async () => (await noticeClient.get('/notice')).data.data.message });
   async function publish(e) {
@@ -2047,12 +2236,6 @@ export function AdminSettingsPage() {
       toast.success('Service notice updated');
     } catch (err) { toast.error(err.message); }
   }
-  const { user, setUser, logout } = useAuth();
-  const toast = useToast();
-  const [fullName, setFullName] = useState(user?.fullName || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
 
   return (
     <AdminLayout>
@@ -2060,13 +2243,19 @@ export function AdminSettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-page-heading font-heading text-[#0F172A]">Administrator Settings</h1>
-            <p className="text-sm text-[#64748B]">Manage admin profile and password security.</p>
+            <p className="text-sm text-[#64748B]">Manage admin profile, password security, and public service notices.</p>
           </div>
-          <Button variant="danger" size="sm" onClick={() => logout()}>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={async () => {
+              navigate(APP_ROUTES.HOME, { replace: true });
+              await logout();
+            }}
+          >
             Sign Out
           </Button>
         </div>
-        <div className="grid gap-6 md:grid-cols-2">
         <Card title="Public service announcement">
           <form onSubmit={publish} className="space-y-3">
             <label className="block text-sm">Travel disruption or service notice
@@ -2077,54 +2266,7 @@ export function AdminSettingsPage() {
             <Button type="submit" disabled={notice === null}>Publish notice</Button>
           </form>
         </Card>
-        <Card title="Administrator Profile">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                const updated = await authService.updateMe({ fullName, phone });
-                setUser(updated);
-                toast.success('Profile updated');
-              } catch (err) {
-                toast.error(err.message);
-              }
-            }}
-            className="space-y-4"
-          >
-            <FormField id="adm-name" label="Full Name">
-              <TextInput id="adm-name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-            </FormField>
-            <FormField id="adm-phone" label="Phone">
-              <TextInput id="adm-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </FormField>
-            <Button type="submit">Save Profile</Button>
-          </form>
-        </Card>
-        <Card title="Administrator Security">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await authService.updateMe({ currentPassword, newPassword });
-                setCurrentPassword('');
-                setNewPassword('');
-                toast.success('Password updated');
-              } catch (err) {
-                toast.error(err.message);
-              }
-            }}
-            className="space-y-4"
-          >
-            <FormField id="adm-cp" label="Current Password">
-              <PasswordInput id="adm-cp" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-            </FormField>
-            <FormField id="adm-np" label="New Password">
-              <PasswordInput id="adm-np" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-            </FormField>
-            <Button type="submit" variant="secondary">Update Password</Button>
-          </form>
-        </Card>
-      </div>
+        <ProfileSettingsCards idPrefix="adm" roleLabel="Administrator" />
       </div>
     </AdminLayout>
   );

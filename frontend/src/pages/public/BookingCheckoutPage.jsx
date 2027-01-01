@@ -184,16 +184,35 @@ export function BookingCheckoutPage() {
               </div>
 
               {selectedSeats.length > 1 && selectedSeats.map((seat, index) => (
-                <fieldset key={seat.id} className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
-                  <legend className="px-2 font-semibold">Seat {seat.seatNumber}</legend>
-                  {['name', 'phone'].map(field => (
-                    <label key={field} className="text-sm">
-                      {field === 'name' ? 'Traveler name' : 'Traveler phone'}
-                      <input type={field === 'name' ? 'text' : 'tel'} className="mt-1 w-full rounded-md border p-2"
-                        required minLength={field === 'name' ? 2 : 7} maxLength={field === 'name' ? 150 : 32}
-                        {...register('travelers.' + index + '.' + field, { required: true })} />
-                    </label>
-                  ))}
+                <fieldset key={seat.id} className="grid gap-3 rounded-xl border border-[#E2E8F0] p-4 sm:grid-cols-2">
+                  <legend className="px-2 text-xs font-semibold text-[#0F172A]">Seat {seat.seatNumber}</legend>
+                  {['name', 'phone'].map((field) => {
+                    const fieldError = errors.travelers?.[index]?.[field]?.message;
+                    const rules = field === 'name'
+                      ? { required: 'Traveler name is required', minLength: { value: 2, message: 'At least 2 characters' } }
+                      : { required: 'Traveler phone is required', minLength: { value: 7, message: 'Valid phone required' } };
+                    return (
+                      <div key={field} className="text-xs">
+                        <label htmlFor={`traveler-${index}-${field}`} className="font-medium text-[#0F172A]">
+                          {field === 'name' ? 'Traveler name' : 'Traveler phone'}
+                        </label>
+                        <input
+                          id={`traveler-${index}-${field}`}
+                          type={field === 'name' ? 'text' : 'tel'}
+                          className={`mt-1 min-h-[40px] w-full rounded-lg border px-2.5 py-1.5 text-sm ${
+                            fieldError ? 'border-[#DC2626]' : 'border-[#E2E8F0]'
+                          }`}
+                          maxLength={field === 'name' ? 150 : 32}
+                          {...register(`travelers.${index}.${field}`, rules)}
+                        />
+                        {fieldError && (
+                          <p role="alert" className="mt-1 text-xs font-medium text-[#DC2626]">
+                            {fieldError}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </fieldset>
               ))}
               <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
