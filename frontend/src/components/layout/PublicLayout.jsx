@@ -184,10 +184,16 @@ export function PublicLayout({ children, fullBleedHero = false }) {
                         </DropdownMenuItem>
                       )}
                       {user.role === USER_ROLES.ADMIN && (
-                        <DropdownMenuItem onSelect={() => navigate(APP_ROUTES.ADMIN)}>
-                          <ShieldCheck className="h-4 w-4 text-[#0D9488]" />
-                          Admin Console
-                        </DropdownMenuItem>
+                        <>
+                          <DropdownMenuItem onSelect={() => navigate(APP_ROUTES.ADMIN)}>
+                            <ShieldCheck className="h-4 w-4 text-[#0D9488]" />
+                            Admin Console
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => navigate(APP_ROUTES.ADMIN_SETTINGS)}>
+                            <User className="h-4 w-4 text-[#0D9488]" />
+                            Admin Settings
+                          </DropdownMenuItem>
+                        </>
                       )}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem destructive onSelect={handleLogout}>
