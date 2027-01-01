@@ -10,11 +10,18 @@ changes.setMaxListeners(0);
 let connected = false;
 
 export function startLiveUpdates() {
+  if (!env.enableLiveUpdates) {
+    return () => Promise.resolve();
+  }
   let stopped = false;
   let retry;
   let client;
   async function connect() {
-    client = new pg.Client({ connectionString: env.databaseUrl, keepAlive: true, ...(env.isProduction ? { ssl: { rejectUnauthorized: true } } : {}) });
+    client = new pg.Client({
+      connectionString: env.directDatabaseUrl,
+      keepAlive: true,
+      ...(env.isProduction ? { ssl: { require: true, rejectUnauthorized: env.pgSslRejectUnauthorized } } : {})
+    });
     function disconnected() {
       connected = false;
       if (stopped || retry) return;
@@ -37,7 +44,7 @@ export function startLiveUpdates() {
   return () => {
     stopped = true;
     clearTimeout(retry);
-    return client.end();
+    return client ? client.end().catch(() => {}) : Promise.resolve();
   };
 }
 

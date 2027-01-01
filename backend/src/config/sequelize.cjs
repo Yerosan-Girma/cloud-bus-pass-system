@@ -17,7 +17,8 @@ function resolveDatabaseUrl() {
   );
 }
 
-const databaseUrl = resolveDatabaseUrl();
+const databaseUrl = process.env.DIRECT_DATABASE_URL || resolveDatabaseUrl();
+const rejectUnauthorized = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
 
 module.exports = {
   development: {
@@ -35,7 +36,7 @@ module.exports = {
     dialectOptions: {
       ssl: {
         require: true,
-        rejectUnauthorized: true
+        rejectUnauthorized
       }
     }
   }

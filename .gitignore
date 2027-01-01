@@ -6,9 +6,12 @@ jspm_packages/
 .env
 .env.local
 .env.docker
+.env.staging
+.env.production
 .env.*.local
 !.env.example
 !.env.docker.example
+!.env.production.example
 
 # Build outputs
 dist/
