@@ -834,6 +834,9 @@ export class PaymentService {
         lock: transaction.LOCK.UPDATE,
         transaction
       });
+      if (await Ticket.count({ where: { bookingId: booking.id, status: TICKET_STATUS.USED }, transaction })) {
+        throw new ApiError(409, 'This booking has already been used for boarding', { code: 'ALREADY_BOARDED' });
+      }
       if (user.role !== USER_ROLES.ADMIN && trip && new Date(trip.departureTime).getTime() <= Date.now()) {
         throw new ApiError(HTTP_STATUS.CONFLICT, 'Cannot request standard refund after trip departure', {
           code: 'TRIP_ALREADY_DEPARTED'
@@ -875,7 +878,7 @@ export class PaymentService {
           refundReference: generateId('rfd'),
           bookingId: booking.id,
           paymentId: payment.id,
-          requestedBy: user.id,
+          requestedBy: booking.userId,
           amountMinor: booking.totalAmountMinor,
           currency: booking.currency,
           reason,
@@ -977,6 +980,12 @@ export class PaymentService {
       });
 
       if (action === 'REJECT') {
+        if (refund.status === REFUND_STATUS.APPROVED || payment?.metadata?.latePaymentReconciliation || !booking?.cancelledAt) {
+          throw new ApiError(409, 'Automatic refunds require settlement');
+        }
+        if (booking.status === BOOKING_STATUS.REFUND_PENDING) {
+          await booking.update({ status: BOOKING_STATUS.CANCELLED }, { transaction });
+        }
         await refund.update(
           {
             status: REFUND_STATUS.REJECTED,

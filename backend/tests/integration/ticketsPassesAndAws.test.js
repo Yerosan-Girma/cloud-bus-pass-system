@@ -211,6 +211,11 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
     expect(validScanRes.body.data.validationResult).toBe('VALID');
     expect(validScanRes.body.data.ticket.status).toBe('USED');
 
+    const cancelUsed = await request(app).post('/api/v1/bookings/' + bookingId + '/cancel')
+      .set('Authorization', 'Bearer ' + passengerToken).send({ reason: 'Changed my mind' });
+    expect(cancelUsed.status).toBe(409);
+    expect(cancelUsed.body.code).toBe('ALREADY_BOARDED');
+
     // Second scan of SAME valid QR token -> 409 ALREADY_USED
     const replayScanRes = await request(app)
       .post('/api/v1/tickets/validate')

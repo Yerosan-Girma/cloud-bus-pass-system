@@ -378,6 +378,7 @@ export class PassService {
         }
 
         if (trip) {
+          await trip.reload({ transaction, lock: transaction.LOCK.SHARE });
           if (!['SCHEDULED', 'BOARDING'].includes(trip.status) || trip.arrivalTime.getTime() <= Date.now()) {
             throw new ApiError(409, 'Trip is closed for boarding', { code: 'TRIP_CLOSED' });
           }

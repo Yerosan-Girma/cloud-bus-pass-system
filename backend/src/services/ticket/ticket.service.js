@@ -387,6 +387,10 @@ export class TicketService {
     }
 
     const txOutcome = await sequelize.transaction(async (transaction) => {
+      const trip = await Trip.findByPk(lookupTicket.tripId, { transaction, lock: transaction.LOCK.SHARE });
+      if (!trip || !['SCHEDULED', 'BOARDING'].includes(trip.status) || trip.arrivalTime.getTime() <= Date.now()) {
+        throw new ApiError(409, 'Trip is closed for boarding', { code: 'TRIP_CLOSED' });
+      }
       const ticket = await Ticket.findByPk(lookupTicket.id, {
         lock: transaction.LOCK.UPDATE,
         transaction

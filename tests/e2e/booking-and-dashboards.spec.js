@@ -25,6 +25,15 @@ test.describe('BusGo Cloud End-to-End Critical Flows', () => {
 
     await expect(page).toHaveURL(/\/trips\//);
     const availableSeatBtn = page.locator('button[aria-label*="- AVAILABLE"]').first();
+    const seatLabel = await availableSeatBtn.getAttribute('aria-label');
+    const observer = await page.context().browser().newPage();
+    const listening = observer.waitForRequest(req => req.url().endsWith('/changes') && req.url().includes('/trips/'));
+    await observer.goto(page.url());
+    await listening;
+    await expect(observer.getByRole('button', { name: seatLabel, exact: true })).toBeVisible();
+    const changed = observer.waitForResponse(async response =>
+      response.url().includes('/trips/') && response.url().endsWith('/changes') &&
+      response.status() === 200 && (await response.json()).data.updated);
     await availableSeatBtn.click();
     await page.getByRole('button', { name: /Continue to Checkout/i }).click();
 
@@ -33,6 +42,9 @@ test.describe('BusGo Cloud End-to-End Critical Flows', () => {
     await page.getByRole('button', { name: /Confirm Hold & Proceed to Payment/i }).click();
 
     await expect(page).toHaveURL(/\/payment\/status/);
+    await changed;
+    await expect(observer.getByRole('button', { name: seatLabel.replace('AVAILABLE', 'RESERVED'), exact: true })).toBeVisible();
+    await observer.close();
     await page.getByRole('button', { name: /Simulate Success Webhook/i }).click();
     await expect(page.getByText(/Issued Digital Tickets/i)).toBeVisible({ timeout: 15000 });
   });

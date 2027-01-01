@@ -124,6 +124,27 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
     await sequelize.close();
   });
 
+  test('Maintenance is blocked while the bus has an active trip', async () => {
+    const res = await request(app).patch('/api/v1/operator/buses/' + testBusId)
+      .set('Authorization', 'Bearer ' + operatorToken).send({ status: 'MAINTENANCE' });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('BUS_HAS_ACTIVE_TRIPS');
+  });
+
+  test('Only administrators can publish or clear a public notice', async () => {
+    const url = '/api/v1/admin/notice';
+    const original = (await request(app).get('/api/v1/notice')).body.data.message;
+    const update = (token, message) => request(app).put(url)
+      .set('Authorization', 'Bearer ' + token).send({ message });
+    await update(passengerToken, 'test').expect(403);
+    try {
+      await update(adminToken, 'Schedule change').expect(200);
+      expect((await request(app).get('/api/v1/notice')).body.data.message).toBe('Schedule change');
+    } finally {
+      await update(adminToken, original).expect(200);
+    }
+  });
+
   test('Operator cannot schedule overlapping trips for same bus and Passenger cannot access operator endpoints', async () => {
     const dep = new Date(Date.now() + 72.5 * 3600_000);
     const arr = new Date(Date.now() + 73.5 * 3600_000);
@@ -420,5 +441,21 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       .send({ action: 'APPROVE_AND_REFUND', note: 'Approved late payment reconciliation' });
     expect(adminRfdRes.status).toBe(200);
     expect(adminRfdRes.body.data.refund.status).toBe('COMPLETED');
+  });
+
+  test('Boarding changes preserve confirmed seats and a cancellation credits the passenger once', async () => {
+    const path = '/api/v1/operator/trips/' + testTripId;
+    const auth = 'Bearer ' + operatorToken;
+    const booked = await Booking.findOne({ where: { tripId: testTripId, status: 'CONFIRMED' } });
+    await request(app).patch(path).set('Authorization', auth).send({ status: 'BOARDING' }).expect(200);
+    await request(app).patch(path).set('Authorization', auth).send({ status: 'SCHEDULED' }).expect(409);
+    const cancel = () => request(app).post(path + '/cancel').set('Authorization', auth).send({ reason: 'Service suspended' });
+    const results = await Promise.all([cancel(), cancel()]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const refunds = await Refund.findAll({ where: { bookingId: booked.id } });
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0].requestedBy).toBe(booked.userId);
+    expect(await BookingSeat.count({ where: { bookingId: booked.id, isActiveLock: true } })).toBe(0);
+    expect(await Notification.count({ where: { userId: booked.userId, eventType: 'TRIP_CANCELLED', metadata: { bookingId: booked.id } } })).toBe(1);
   });
 });

@@ -448,6 +448,9 @@ export class BookingService {
         transaction
       });
 
+      if (await Ticket.count({ where: { bookingId: booking.id, status: TICKET_STATUS.USED }, transaction })) {
+        throw new ApiError(409, 'This booking has already been used for boarding', { code: 'ALREADY_BOARDED' });
+      }
       if (user.role !== USER_ROLES.ADMIN && trip && new Date(trip.departureTime).getTime() <= Date.now()) {
         throw new ApiError(HTTP_STATUS.CONFLICT, 'Cannot cancel booking after trip departure', {
           code: 'TRIP_ALREADY_DEPARTED'
@@ -512,7 +515,7 @@ export class BookingService {
             refundReference: generateId('rfd'),
             bookingId: booking.id,
             paymentId: succeededPayment.id,
-            requestedBy: user.id,
+            requestedBy: booking.userId,
             amountMinor: booking.totalAmountMinor,
             currency: booking.currency,
             reason,
