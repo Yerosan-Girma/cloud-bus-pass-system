@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import { defineConfig } from '@playwright/test';
 
+for (const envPath of ['.env', 'backend/.env']) {
+  if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+    process.loadEnvFile(envPath);
+  }
+}
+
 const chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const localChannel =

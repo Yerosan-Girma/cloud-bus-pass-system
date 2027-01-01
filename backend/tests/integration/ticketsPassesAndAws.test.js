@@ -4,6 +4,8 @@ import app from '../../src/app.js';
 import {
   sequelize,
   User,
+  BusOperator,
+  OperatorStaff,
   Bus,
   BusSeat,
   Trip,
@@ -30,7 +32,7 @@ import { dynamodbService } from '../../src/integrations/aws/dynamodb.service.js'
 import { s3Service } from '../../src/integrations/aws/s3.service.js';
 
 const SEEDED_ROUTE_ADAMA = '50000000-0000-4000-8000-000000000001';
-const SEEDED_INSPECTOR_ID = '10000000-0000-4000-8000-000000000003';
+const SEEDED_OPERATOR_ID = '20000000-0000-4000-8000-000000000001';
 const SEEDED_PLAN_MULTI = '70000000-0000-4000-8000-000000000002';
 
 describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & LocalStack AWS', () => {
@@ -47,14 +49,50 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
   let tripId;
 
   beforeAll(async () => {
-    const [opLogin, inspLogin, adminLogin] = await Promise.all([
-      request(app).post('/api/v1/auth/login').send({ email: 'operator@cloudbus.local', password: 'LocalPass123!' }),
-      request(app).post('/api/v1/auth/login').send({ email: 'inspector@cloudbus.local', password: 'LocalPass123!' }),
-      request(app).post('/api/v1/auth/login').send({ email: 'admin@cloudbus.local', password: 'LocalPass123!' })
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      email: process.env.ADMIN_EMAIL,
+      password: process.env.ADMIN_PASSWORD
+    });
+    expect(adminLogin.status).toBe(200);
+    adminToken = adminLogin.body.data.accessToken;
+
+    const tag = `${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
+    const opPass = 'OpTestPass#1';
+    const inspPass = 'InspTestPass#1';
+
+    const opRes = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: `tp.op.${tag}@test.local`,
+        fullName: 'TP Test Operator',
+        role: 'OPERATOR',
+        password: opPass,
+        operatorId: SEEDED_OPERATOR_ID
+      });
+    expect(opRes.status).toBe(201);
+    createdUserIds.push(opRes.body.data.user.id);
+
+    const inspRes = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: `tp.insp.${tag}@test.local`,
+        fullName: 'TP Test Inspector',
+        role: 'INSPECTOR',
+        password: inspPass,
+        operatorId: SEEDED_OPERATOR_ID
+      });
+    expect(inspRes.status).toBe(201);
+    const inspectorId = inspRes.body.data.user.id;
+    createdUserIds.push(inspectorId);
+
+    const [opLogin, inspLogin] = await Promise.all([
+      request(app).post('/api/v1/auth/login').send({ email: opRes.body.data.user.email, password: opPass }),
+      request(app).post('/api/v1/auth/login').send({ email: inspRes.body.data.user.email, password: inspPass })
     ]);
     operatorToken = opLogin.body.data.accessToken;
     inspectorToken = inspLogin.body.data.accessToken;
-    adminToken = adminLogin.body.data.accessToken;
 
     const passReg = await request(app).post('/api/v1/auth/register').send({
       email: `ticketpass.${Date.now()}@test.local`,
@@ -82,7 +120,7 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
       .send({
         routeId: SEEDED_ROUTE_ADAMA,
         busId: busRes.body.data.bus.id,
-        inspectorUserId: SEEDED_INSPECTOR_ID,
+        inspectorUserId: inspectorId,
         departureTime: new Date(Date.now() + 96 * 3600_000).toISOString(),
         arrivalTime: new Date(Date.now() + 98 * 3600_000).toISOString()
       });
@@ -100,10 +138,16 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
       await BookingSeat.destroy({ where: { bookingId: createdBookingIds } });
       await Booking.destroy({ where: { id: createdBookingIds } });
     }
-    if (createdPassIds.length > 0) {
-      await PassUsage.destroy({ where: { busPassId: createdPassIds } });
-      await Payment.destroy({ where: { busPassId: createdPassIds } });
-      await BusPass.destroy({ where: { id: createdPassIds } });
+    if (createdPassIds.length > 0 || createdUserIds.length > 0) {
+      const userPassIds = createdUserIds.length > 0
+        ? (await BusPass.findAll({ where: { userId: createdUserIds }, attributes: ['id'], raw: true })).map((p) => p.id)
+        : [];
+      const allPassIds = [...new Set([...createdPassIds, ...userPassIds])];
+      if (allPassIds.length > 0) {
+        await PassUsage.destroy({ where: { busPassId: allPassIds } });
+        await Payment.destroy({ where: { busPassId: allPassIds } });
+        await BusPass.destroy({ where: { id: allPassIds } });
+      }
     }
     if (createdTripIds.length > 0) {
       await TripSeat.destroy({ where: { tripId: createdTripIds } });
@@ -114,6 +158,7 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
       await Bus.destroy({ where: { id: createdBusIds } });
     }
     if (createdUserIds.length > 0) {
+      await OperatorStaff.destroy({ where: { userId: createdUserIds } });
       await IdempotencyRecord.destroy({ where: { userId: createdUserIds } });
       await Notification.destroy({ where: { userId: createdUserIds } });
       await RefreshToken.destroy({ where: { userId: createdUserIds } });
@@ -159,7 +204,16 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
     const ticket = ticketsRes.body.data.find((t) => t.bookingId === bookingId);
     expect(ticket).toBeDefined();
     expect(ticket.qrToken).toBeDefined();
+    expect(ticket.qrTokenHash).toBeUndefined();
+    expect(ticket.tokenId).toBeUndefined();
     const firstQrToken = ticket.qrToken;
+
+    const bkGet = await request(app)
+      .get(`/api/v1/bookings/${bookingId}`)
+      .set('Authorization', `Bearer ${passengerToken}`);
+    expect(bkGet.status).toBe(200);
+    expect(bkGet.body.data.booking.tickets[0].qrTokenHash).toBeUndefined();
+    expect(bkGet.body.data.booking.tickets[0].tokenId).toBeUndefined();
 
     // Run worker relay + queue processing -> generates S3 PDF, receipt PDF, DynamoDB events, SNS->SQS
     const workerSummary = await runWorkerOnce();
@@ -224,8 +278,13 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
     expect(replayScanRes.status).toBe(409);
     expect(replayScanRes.body.code).toBe('TICKET_ALREADY_USED');
 
-    // Relay validation outbox -> DynamoDB scan audit
-    await outboxRelay.dispatchPendingBatch(10);
+    // Relay validation outbox -> DynamoDB scan audit (drain any queued batch cleanly)
+    let drained;
+    let guard = 0;
+    do {
+      drained = await outboxRelay.dispatchPendingBatch(100);
+      guard += 1;
+    } while (drained.processed === 100 && guard < 20);
     const scanEvents = await dynamodbService.queryScansByTicket(ticket.id, 10);
     expect(scanEvents.length).toBeGreaterThanOrEqual(1);
   }, 20000);
@@ -243,6 +302,8 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
     const pass = purchaseRes.body.data.busPass;
     createdPassIds.push(pass.id);
     expect(pass.status).toBe('ACTIVE');
+    expect(pass.qrTokenHash).toBeUndefined();
+    expect(pass.tokenId).toBeUndefined();
     const initialRides = Number(pass.remainingRides);
 
     const scanIdemKey = `pass-scan-${crypto.randomUUID()}`;
@@ -292,4 +353,115 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
     expect(adminDash.body.data.overview.totalUsers).toBeGreaterThanOrEqual(4);
     expect(adminDash.body.data.systemHealth.postgres.status).toBe('connected');
   });
+
+  test('Bus pass pending checkout, failed retry, webhook confirmation, single pass retrieval, and pending renewal', async () => {
+    const purchaseRes = await request(app)
+      .post('/api/v1/passes/purchase')
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        planId: SEEDED_PLAN_MULTI,
+        idempotencyKey: `idem-pass-pending-${crypto.randomUUID()}`,
+        simulateOutcome: 'PENDING'
+      });
+    expect(purchaseRes.status).toBe(201);
+    const pass = purchaseRes.body.data.busPass;
+    const initialPay = purchaseRes.body.data.payment;
+    createdPassIds.push(pass.id);
+    expect(pass.status).toBe('INACTIVE');
+    expect(initialPay.status).toBe('INITIATED');
+
+    const detailBeforePay = await request(app)
+      .get(`/api/v1/passes/${pass.id}`)
+      .set('Authorization', `Bearer ${passengerToken}`);
+    expect(detailBeforePay.status).toBe(200);
+    expect(detailBeforePay.body.data.busPass.qrToken).toBeNull();
+    expect(detailBeforePay.body.data.busPass.payments[0].status).toBe('INITIATED');
+
+    // Other roles/users cannot read this passenger's pass
+    await request(app)
+      .get(`/api/v1/passes/${pass.id}`)
+      .set('Authorization', `Bearer ${operatorToken}`)
+      .expect(403);
+
+    // Cannot activate an unpaid INACTIVE pass
+    const activateUnpaid = await request(app)
+      .post(`/api/v1/passes/${pass.id}/activate`)
+      .set('Authorization', `Bearer ${passengerToken}`);
+    expect([402, 409]).toContain(activateUnpaid.status);
+    expect(activateUnpaid.body.code).toBe('PASS_PAYMENT_REQUIRED');
+
+    // First attempt fails via webhook
+    const failRes = await request(app)
+      .post(`/api/v1/payments/${initialPay.id}/simulate`)
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({ outcome: 'FAILED', eventId: `evt-fail-${crypto.randomUUID()}` });
+    expect(failRes.status).toBe(200);
+    expect(failRes.body.data.payment.status).toBe('FAILED');
+
+    // Passenger retries payment cleanly via initiatePayment (PENDING)
+    const retryRes = await request(app)
+      .post('/api/v1/payments/initiate')
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        busPassId: pass.id,
+        idempotencyKey: `idem-pass-retry-${crypto.randomUUID()}`,
+        simulateOutcome: 'PENDING',
+        renewal: false
+      });
+    expect(retryRes.status).toBe(201);
+    const retryPayment = retryRes.body.data.payment;
+    expect(retryPayment.status).toBe('INITIATED');
+
+    // Payment lookup includes hydrated busPass + plan for checkout status display
+    const paymentDetail = await request(app)
+      .get(`/api/v1/payments/${retryPayment.id}`)
+      .set('Authorization', `Bearer ${passengerToken}`);
+    expect(paymentDetail.status).toBe(200);
+    expect(paymentDetail.body.data.payment.busPass.id).toBe(pass.id);
+    expect(paymentDetail.body.data.payment.busPass.plan.id).toBe(SEEDED_PLAN_MULTI);
+
+    // Succeed webhook activates ON_PURCHASE pass and respects event idempotency
+    const successEventId = `evt-ok-${crypto.randomUUID()}`;
+    const confirmRes = await request(app)
+      .post(`/api/v1/payments/${retryPayment.id}/simulate`)
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({ outcome: 'SUCCEEDED', eventId: successEventId });
+    expect(confirmRes.status).toBe(200);
+    expect(confirmRes.body.data.reconciledAction).toBe('PASS_CONFIRMED');
+    expect(confirmRes.body.data.busPass.status).toBe('ACTIVE');
+
+    const dupWebhook = await request(app)
+      .post(`/api/v1/payments/${retryPayment.id}/simulate`)
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({ outcome: 'SUCCEEDED', eventId: successEventId });
+    expect(dupWebhook.status).toBe(200);
+    expect(dupWebhook.body.data.duplicateIgnored).toBe(true);
+
+    const detailAfterPay = await request(app)
+      .get(`/api/v1/passes/${pass.id}`)
+      .set('Authorization', `Bearer ${passengerToken}`);
+    expect(detailAfterPay.status).toBe(200);
+    expect(detailAfterPay.body.data.busPass.status).toBe('ACTIVE');
+    expect(typeof detailAfterPay.body.data.busPass.qrToken).toBe('string');
+
+    // Renewal initiated in PENDING mode must not top up rides until webhook settles
+    const ridesBeforeRenew = Number(detailAfterPay.body.data.busPass.remainingRides);
+    const renewInit = await request(app)
+      .post(`/api/v1/passes/${pass.id}/renew`)
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({
+        idempotencyKey: `idem-pass-renew-pending-${crypto.randomUUID()}`,
+        simulateOutcome: 'PENDING'
+      });
+    expect(renewInit.status).toBe(200);
+    expect(renewInit.body.data.payment.status).toBe('INITIATED');
+    expect(Number(renewInit.body.data.busPass.remainingRides)).toBe(ridesBeforeRenew);
+
+    const renewConfirm = await request(app)
+      .post(`/api/v1/payments/${renewInit.body.data.payment.id}/simulate`)
+      .set('Authorization', `Bearer ${passengerToken}`)
+      .send({ outcome: 'SUCCEEDED', eventId: `evt-renew-${crypto.randomUUID()}` });
+    expect(renewConfirm.status).toBe(200);
+    expect(Number(renewConfirm.body.data.busPass.remainingRides)).toBe(ridesBeforeRenew * 2);
+  }, 15000);
 });
