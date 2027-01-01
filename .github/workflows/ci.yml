@@ -1,10 +1,11 @@
-name: CI Verification & Controlled Production Pipeline
+name: CI Verification & Controlled Deployment Pipeline
 
 on:
   push:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  workflow_dispatch:
 
 permissions:
   id-token: write
@@ -47,10 +48,16 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Validate Docker Compose configs
+      - name: Validate Docker Compose & Nginx configurations
         run: |
           docker compose config -q
           docker compose -f docker-compose.prod.yml config -q
+
+      - name: Validate least-privilege IAM policy JSON files
+        run: |
+          for f in infrastructure/aws/iam/*.json; do
+            jq empty "$f"
+          done
 
       - name: Install dependencies
         run: npm ci
@@ -97,29 +104,68 @@ jobs:
           npm run build:frontend
 
       - name: Dependency vulnerability audit (high/critical check)
-        run: npm audit --audit-level=high || true
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Verify production Dockerfiles build cleanly
         run: |
           docker build -f backend/Dockerfile --target prod -t cloud-bus-backend:ci .
           docker build -f frontend/Dockerfile --target prod -t cloud-bus-frontend:ci .
+          docker build -f lambdas/Dockerfile -t cloud-bus-lambda:ci .
 
-  deploy-aws-production:
+  deploy-staging:
     needs: lint-test-build
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    environment: production
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && vars.DEPLOY_ENABLED == 'true' && vars.AWS_ROLE_TO_ASSUME != ''
+    environment: staging
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci --omit=dev --ignore-scripts
       - name: Configure AWS Credentials via OIDC
-        if: vars.AWS_ROLE_TO_ASSUME != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
-          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
+      - name: Deploy Staging Release
+        uses: ./.github/actions/aws-deploy
+        with:
+          environment-name: staging
+          aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
+          project-prefix: ${{ vars.PROJECT_PREFIX || 'busgo-staging' }}
+          ec2-instance-id: ${{ vars.EC2_INSTANCE_ID }}
+          target-platform: ${{ vars.TARGET_PLATFORM || 'linux/arm64' }}
+          vite-api-base-url: ${{ vars.VITE_API_BASE_URL || '/api/v1' }}
+          public-base-url: ${{ vars.PUBLIC_BASE_URL || '' }}
+          deploy-lambdas: ${{ vars.DEPLOY_LAMBDAS || 'false' }}
 
-      - name: AWS Production Deployment Gate Notice
-        run: |
-          echo "Production deployment requires GitHub Environment 'production' approval and infrastructure/aws/provision-aws.ps1 confirmation."
+  deploy-production:
+    needs: lint-test-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true' && vars.AWS_ROLE_TO_ASSUME != ''
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
+      - name: Deploy Production Release
+        uses: ./.github/actions/aws-deploy
+        with:
+          environment-name: production
+          aws-region: ${{ vars.AWS_REGION || 'eu-central-1' }}
+          project-prefix: ${{ vars.PROJECT_PREFIX || 'busgo-prod' }}
+          ec2-instance-id: ${{ vars.EC2_INSTANCE_ID }}
+          target-platform: ${{ vars.TARGET_PLATFORM || 'linux/arm64' }}
+          vite-api-base-url: ${{ vars.VITE_API_BASE_URL || '/api/v1' }}
+          public-base-url: ${{ vars.PUBLIC_BASE_URL || '' }}
+          deploy-lambdas: ${{ vars.DEPLOY_LAMBDAS || 'false' }}

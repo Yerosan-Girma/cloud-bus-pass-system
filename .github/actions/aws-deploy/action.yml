@@ -1,0 +1,152 @@
+name: Deploy BusGo Cloud to ECR, EC2 (SSM), and Optional Lambda
+description: Builds Docker images, pushes commit-SHA tags to ECR, applies reviewed migrations, deploys via SSM with health verification and automatic container rollback.
+
+inputs:
+  environment-name:
+    required: true
+  aws-region:
+    required: true
+  project-prefix:
+    required: true
+  ec2-instance-id:
+    required: true
+  target-platform:
+    required: false
+    default: linux/arm64
+  vite-api-base-url:
+    required: false
+    default: /api/v1
+  public-base-url:
+    required: false
+    default: ''
+  deploy-lambdas:
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up QEMU & Buildx for multi-arch ECR builds
+      uses: docker/setup-qemu-action@v3
+    - uses: docker/setup-buildx-action@v3
+
+    - name: Login to Amazon ECR
+      id: ecr-login
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Build and push backend & frontend images to ECR
+      shell: bash
+      env:
+        ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        BACKEND_REPO="${ECR_REGISTRY}/${{ inputs.project-prefix }}-backend"
+        FRONTEND_REPO="${ECR_REGISTRY}/${{ inputs.project-prefix }}-frontend"
+
+        docker buildx build --platform "${{ inputs.target-platform }}" \
+          -f backend/Dockerfile --target prod --push \
+          -t "${BACKEND_REPO}:${IMAGE_TAG}" -t "${BACKEND_REPO}:latest" .
+
+        docker buildx build --platform "${{ inputs.target-platform }}" \
+          -f frontend/Dockerfile --target prod \
+          --build-arg "VITE_API_BASE_URL=${{ inputs.vite-api-base-url }}" --push \
+          -t "${FRONTEND_REPO}:${IMAGE_TAG}" -t "${FRONTEND_REPO}:latest" .
+
+    - name: Optionally update Lambda function code bundles
+      if: inputs.deploy-lambdas == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        STAGE_DIR="$(mktemp -d)"
+        cp package.json package-lock.json "$STAGE_DIR/"
+        mkdir -p "$STAGE_DIR/backend" "$STAGE_DIR/frontend" "$STAGE_DIR/shared" "$STAGE_DIR/lambdas"
+        cp backend/package.json "$STAGE_DIR/backend/"
+        cp frontend/package.json "$STAGE_DIR/frontend/"
+        cp -R shared/* "$STAGE_DIR/shared/"
+        cp -R backend/src "$STAGE_DIR/backend/src/"
+        cp -R lambdas/* "$STAGE_DIR/lambdas/"
+        rm -f "$STAGE_DIR/lambdas/Dockerfile"
+        (cd "$STAGE_DIR" && npm ci --omit=dev --workspace=backend --workspace=shared --no-audit --no-fund >/dev/null)
+        BUNDLE_ZIP="/tmp/busgo-lambdas-${GITHUB_SHA}.zip"
+        (cd "$STAGE_DIR" && zip -qr "$BUNDLE_ZIP" .)
+        for fn in ticket-generator receipt-generator notification-worker booking-expiration event-processor; do
+          FULL_FN="cloud-bus-${fn}-${{ inputs.project-prefix }}"
+          if aws lambda get-function --function-name "$FULL_FN" >/dev/null 2>&1; then
+            aws lambda update-function-code --function-name "$FULL_FN" --zip-file "fileb://$BUNDLE_ZIP" --publish >/dev/null
+          fi
+        done
+        rm -rf "$STAGE_DIR" "$BUNDLE_ZIP"
+
+    - name: Deploy containers via AWS SSM with automatic rollback on failure
+      shell: bash
+      env:
+        ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+        PROJECT_PREFIX: ${{ inputs.project-prefix }}
+        EC2_INSTANCE_ID: ${{ inputs.ec2-instance-id }}
+        AWS_REGION_NAME: ${{ inputs.aws-region }}
+      run: |
+        set -euo pipefail
+        REMOTE_SCRIPT=$(cat <<'SCRIPT'
+        set -euo pipefail
+        cd /opt/busgo
+        PREV_TAG=$(cat /opt/busgo/.current_image_tag 2>/dev/null || echo "latest")
+        echo "$PREV_TAG" > /opt/busgo/.previous_image_tag
+
+        aws ecr get-login-password --region __REGION__ | docker login --username AWS --password-stdin __REGISTRY__
+        export ECR_BACKEND_IMAGE=__REGISTRY__/__PREFIX__-backend:__TAG__
+        export ECR_FRONTEND_IMAGE=__REGISTRY__/__PREFIX__-frontend:__TAG__
+
+        rollback_deploy() {
+          echo "ERROR: Health verification failed. Rolling back containers to $PREV_TAG (database preserved)..."
+          export ECR_BACKEND_IMAGE=__REGISTRY__/__PREFIX__-backend:$PREV_TAG
+          export ECR_FRONTEND_IMAGE=__REGISTRY__/__PREFIX__-frontend:$PREV_TAG
+          docker compose --env-file .env.production -f docker-compose.prod.yml pull || true
+          docker compose --env-file .env.production -f docker-compose.prod.yml up -d --remove-orphans
+          exit 1
+        }
+
+        docker compose --env-file .env.production -f docker-compose.prod.yml pull
+        docker compose --env-file .env.production -f docker-compose.prod.yml run --rm --no-deps backend npm run migrate
+        docker compose --env-file .env.production -f docker-compose.prod.yml run --rm --no-deps backend npm run bootstrap-admin
+        docker compose --env-file .env.production -f docker-compose.prod.yml up -d --remove-orphans
+
+        for i in $(seq 1 18); do
+          if curl -sf "http://127.0.0.1/api/v1/health?strict=true" >/dev/null && curl -sf "http://127.0.0.1/" >/dev/null; then
+            echo "__TAG__" > /opt/busgo/.current_image_tag
+            docker image prune -f >/dev/null || true
+            echo "Deployment verified healthy on __TAG__"
+            exit 0
+          fi
+          sleep 5
+        done
+        rollback_deploy
+        SCRIPT
+        )
+        REMOTE_SCRIPT="${REMOTE_SCRIPT//__REGION__/$AWS_REGION_NAME}"
+        REMOTE_SCRIPT="${REMOTE_SCRIPT//__REGISTRY__/$ECR_REGISTRY}"
+        REMOTE_SCRIPT="${REMOTE_SCRIPT//__PREFIX__/$PROJECT_PREFIX}"
+        REMOTE_SCRIPT="${REMOTE_SCRIPT//__TAG__/$IMAGE_TAG}"
+
+        CMD_JSON=$(jq -n --arg cmd "$REMOTE_SCRIPT" '{commands: [$cmd]}')
+        CMD_ID=$(aws ssm send-command \
+          --instance-ids "$EC2_INSTANCE_ID" \
+          --document-name "AWS-RunShellScript" \
+          --parameters "$CMD_JSON" \
+          --query 'Command.CommandId' --output text)
+
+        aws ssm wait command-executed --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID"
+        STATUS=$(aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" --query 'Status' --output text)
+        aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" --query 'StandardOutputContent' --output text
+        if [ "$STATUS" != "Success" ]; then
+          aws ssm get-command-invocation --command-id "$CMD_ID" --instance-id "$EC2_INSTANCE_ID" --query 'StandardErrorContent' --output text
+          exit 1
+        fi
+
+    - name: Verify public HTTPS/HTTP endpoint externally
+      if: inputs.public-base-url != ''
+      shell: bash
+      env:
+        HEALTHCHECK_BASE_URL: ${{ inputs.public-base-url }}
+      run: node scripts/health-check.js --prod
