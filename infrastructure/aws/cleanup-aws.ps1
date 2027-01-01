@@ -8,8 +8,9 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$AssetBucketName,
 
-  [string]$Region = "us-east-1",
-  [string]$AwsProfile = "default",
+  [string]$Region = "eu-central-1",
+  [string]$AwsProfile = "buspass-staging",
+  [switch]$DeleteS3Buckets,
   [switch]$ConfirmRealAws
 )
 
@@ -43,8 +44,13 @@ aws --profile $AwsProfile --region $Region dynamodb delete-table --table-name "$
 foreach ($repo in @("$ProjectPrefix-backend", "$ProjectPrefix-frontend")) {
   aws --profile $AwsProfile --region $Region ecr delete-repository --repository-name $repo --force 2>$null
 }
-foreach ($bucket in @($TicketBucketName, $AssetBucketName)) {
-  aws --profile $AwsProfile --region $Region s3 rb "s3://$bucket" --force 2>$null
+if ($DeleteS3Buckets) {
+  foreach ($bucket in @($TicketBucketName, $AssetBucketName)) {
+    aws --profile $AwsProfile --region $Region s3 rb "s3://$bucket" --force 2>$null
+    Write-Host "Deleted S3 bucket: $bucket"
+  }
+} else {
+  Write-Host "Preserved S3 buckets ($TicketBucketName, $AssetBucketName). Pass -DeleteS3Buckets explicitly to remove them."
 }
 
 Write-Host "==> Cleanup complete. Verify remaining resources in AWS Billing / Tag Editor."
