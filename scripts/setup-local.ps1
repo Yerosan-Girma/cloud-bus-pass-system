@@ -31,9 +31,10 @@ node scripts/provision-local-aws.js
 Write-Host "==> 6. Starting Docker Compose services (Postgres, Backend, Worker, Frontend)..."
 docker compose up -d --build
 
-Write-Host "==> 7. Waiting for PostgreSQL and running Sequelize migrations..."
+Write-Host "==> 7. Waiting for PostgreSQL and running Sequelize migrations and seeders..."
 Start-Sleep -Seconds 5
-docker compose exec backend npm run migrate
+docker compose exec -T backend npm run migrate
+docker compose exec -T backend npm run seed
 
 Write-Host "==> 8. Running health check..."
 node scripts/health-check.js
