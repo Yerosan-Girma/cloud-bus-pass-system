@@ -16,6 +16,13 @@ export class TripService {
   }
 
   async searchTrips(filters) {
+    const cleanOrigin = String(filters?.origin || '').trim().toLowerCase();
+    const cleanDest = String(filters?.destination || '').trim().toLowerCase();
+    if (cleanOrigin && cleanDest && cleanOrigin === cleanDest) {
+      throw new ApiError(HTTP_STATUS.BAD_REQUEST, 'Departure and destination locations must differ', {
+        code: 'SAME_ORIGIN_DESTINATION'
+      });
+    }
     return this.trips.searchPublic(filters);
   }
 

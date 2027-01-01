@@ -1,7 +1,7 @@
 import { DataTypes } from 'sequelize';
 
 export function defineTicketModel(sequelize) {
-  return sequelize.define(
+  const Ticket = sequelize.define(
     'Ticket',
     {
       id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
@@ -27,4 +27,14 @@ export function defineTicketModel(sequelize) {
       underscored: true
     }
   );
+
+  // Never serialize server-side verification secrets outside signed QR payloads
+  Ticket.prototype.toJSON = function toJSON() {
+    const values = { ...this.get() };
+    delete values.qrTokenHash;
+    delete values.tokenId;
+    return values;
+  };
+
+  return Ticket;
 }

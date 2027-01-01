@@ -24,7 +24,7 @@ export function verifyCsrfForCookieAuth(req, _res, next) {
   }
 
   const origin = req.headers.origin;
-  if (origin && origin !== env.frontendUrl) {
+  if (origin && !env.corsOrigins.includes(origin)) {
     return next(
       new ApiError(HTTP_STATUS.FORBIDDEN, 'Invalid request origin for cookie session', {
         code: 'CSRF_ORIGIN_MISMATCH'

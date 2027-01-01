@@ -12,7 +12,8 @@ import {
   Booking,
   BookingSeat,
   Ticket,
-  User
+  User,
+  OperatorStaff
 } from '../models/index.js';
 import { TRIP_STATUS, SEAT_STATUS, BOOKING_STATUS } from '../constants/index.js';
 
@@ -145,16 +146,18 @@ export class TripRepository extends BaseRepository {
 
 
     if (travelDate) {
-      const dayStart = new Date(`${travelDate}T00:00:00.000Z`);
-      const dayEnd = new Date(`${travelDate}T23:59:59.999Z`);
+      let startHour = '00:00:00.000';
+      let endHour = '23:59:59.999';
       if (departurePeriod === 'MORNING') {
-        dayEnd.setUTCHours(11, 59, 59, 999);
+        endHour = '11:59:59.999';
       } else if (departurePeriod === 'AFTERNOON') {
-        dayStart.setUTCHours(12, 0, 0, 0);
-        dayEnd.setUTCHours(17, 59, 59, 999);
+        startHour = '12:00:00.000';
+        endHour = '17:59:59.999';
       } else if (departurePeriod === 'EVENING') {
-        dayStart.setUTCHours(18, 0, 0, 0);
+        startHour = '18:00:00.000';
       }
+      const dayStart = new Date(`${travelDate}T${startHour}+03:00`);
+      const dayEnd = new Date(`${travelDate}T${endHour}+03:00`);
       if (!Number.isFinite(dayStart.getTime()) || dayEnd < new Date()) {
         return { items: [], meta: { total: 0, page, limit, totalPages: 1 } };
       }
@@ -222,7 +225,7 @@ export class TripRepository extends BaseRepository {
       if (layout && trip.bus?.seatLayoutType !== layout) return false;
       if (!requiredAmenities.every(key => trip.bus?.amenities?.[key])) return false;
       if (!travelDate && departurePeriod) {
-        const hour = trip.departureTime.getUTCHours();
+        const hour = (trip.departureTime.getUTCHours() + 3) % 24;
         if (departurePeriod !== (hour < 12 ? 'MORNING' : hour < 18 ? 'AFTERNOON' : 'EVENING')) return false;
       }
       const fares = (trip.route?.fareRules || []).flatMap((r) => r.versions || []);
@@ -271,9 +274,19 @@ export class TripRepository extends BaseRepository {
   }
 
   async listByInspector(inspectorUserId) {
+    const staffLinks = await OperatorStaff.findAll({
+      where: { userId: inspectorUserId, isActive: true },
+      attributes: ['operatorId']
+    });
+    const operatorIds = staffLinks.map((s) => s.operatorId).filter(Boolean);
+    const scopeFilter =
+      operatorIds.length > 0
+        ? { [Op.or]: [{ inspectorUserId }, { operatorId: { [Op.in]: operatorIds } }] }
+        : { inspectorUserId };
+
     return this.model.findAll({
       where: {
-        inspectorUserId,
+        ...scopeFilter,
         status: { [Op.ne]: TRIP_STATUS.CANCELLED }
       },
       include: [
