@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { UniqueConstraintError } from 'sequelize';
+import { Op, UniqueConstraintError } from 'sequelize';
 import {
   sequelize,
   BusPassPlan,
@@ -189,7 +189,11 @@ export class PassService {
     const items = await Promise.all(
       result.items.map(async (pass) => {
         if (pass.status === PASS_STATUS.ACTIVE && pass.expiresAt && new Date(pass.expiresAt).getTime() <= now) {
-          await pass.update({ status: PASS_STATUS.EXPIRED });
+          // Recheck under the write lock in case a renewal committed after the listing query.
+          await BusPass.update({ status: PASS_STATUS.EXPIRED }, {
+            where: { id: pass.id, status: PASS_STATUS.ACTIVE, expiresAt: pass.expiresAt }
+          });
+          await pass.reload();
         }
         const qrToken = buildSignedPassQr(pass);
         const qrDataUrl = await generateQRDataUrl(qrToken);
@@ -345,7 +349,7 @@ export class PassService {
           throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Bus pass not found', { code: 'PASS_NOT_FOUND' });
         }
 
-        if (!trip && (busPass.operatorId || busPass.routeId)) {
+        if (!trip) {
           throw new ApiError(400, 'Select a trip for this pass', { code: 'TRIP_REQUIRED' });
         }
         if (idempotencyKey) {
@@ -374,6 +378,13 @@ export class PassService {
         }
 
         if (trip) {
+          if (!['SCHEDULED', 'BOARDING'].includes(trip.status) || trip.arrivalTime.getTime() <= Date.now()) {
+            throw new ApiError(409, 'Trip is closed for boarding', { code: 'TRIP_CLOSED' });
+          }
+          // The pass row is locked, so simultaneous scanners cannot both debit the same departure.
+          if (await PassUsage.findOne({ where: { busPassId: busPass.id, tripId }, transaction })) {
+            throw new ApiError(409, 'Pass already used on this departure', { code: 'DUPLICATE_BOARDING' });
+          }
           if (busPass.operatorId && busPass.operatorId !== trip.operatorId) {
             throw new ApiError(HTTP_STATUS.CONFLICT, 'Bus pass is not valid for this operator', {
               code: 'PASS_OPERATOR_MISMATCH'
@@ -455,7 +466,9 @@ export class PassService {
       };
     } catch (err) {
       if (expiredPassIdToPersist) {
-        await BusPass.update({ status: PASS_STATUS.EXPIRED }, { where: { id: expiredPassIdToPersist } });
+        await BusPass.update({ status: PASS_STATUS.EXPIRED }, {
+          where: { id: expiredPassIdToPersist, status: PASS_STATUS.ACTIVE, expiresAt: { [Op.lte]: new Date() } }
+        });
       }
       if (err instanceof UniqueConstraintError && idempotencyKey) {
         throw new ApiError(409, 'Scan key already used', { code: 'IDEMPOTENCY_CONFLICT' });

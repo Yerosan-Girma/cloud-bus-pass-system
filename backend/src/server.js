@@ -3,6 +3,8 @@ import { env } from './config/environment.js';
 import { logger } from './config/logger.js';
 import { sequelize } from './config/database.js';
 
+import { startLiveUpdates } from './events/liveUpdates.js';
+const stopLiveUpdates = startLiveUpdates();
 const server = app.listen(env.port, () => {
   logger.info('Backend server listening', {
     port: env.port,
@@ -15,6 +17,7 @@ async function shutdown(signal) {
   logger.info(`Received ${signal}; shutting down gracefully...`);
   server.close(async () => {
     try {
+      await stopLiveUpdates();
       await sequelize.close();
       logger.info('Database pool closed.');
       process.exit(0);

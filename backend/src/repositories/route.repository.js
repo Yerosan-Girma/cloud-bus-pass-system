@@ -1,3 +1,4 @@
+import { literal } from 'sequelize';
 import { BaseRepository } from './base.repository.js';
 import { Route, Station, BusOperator, FareRule, FareVersion } from '../models/index.js';
 
@@ -46,6 +47,10 @@ export class RouteRepository extends BaseRepository {
   async listPopularRoutes(limit = 6) {
     return this.model.findAll({
       where: { isActive: true },
+      attributes: { include: [[literal(`(
+        SELECT COUNT(*) FROM bookings b JOIN trips t ON b.trip_id = t.id
+        WHERE t.route_id = "Route"."id" AND b.status = 'CONFIRMED'
+      )`), 'confirmedCount']] },
       limit,
       include: [
         { model: BusOperator, as: 'operator', attributes: ['id', 'name', 'code'] },
@@ -66,7 +71,7 @@ export class RouteRepository extends BaseRepository {
           ]
         }
       ],
-      order: [['createdAt', 'ASC']]
+      order: [[literal('"confirmedCount"'), 'DESC'], ['createdAt', 'ASC']]
     });
   }
 }

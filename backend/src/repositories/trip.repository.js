@@ -123,6 +123,7 @@ export class TripRepository extends BaseRepository {
   }
 
   async searchPublic({
+    layout, amenities, sortBy,
     routeId = null,
     origin = null,
     destination = null,
@@ -141,7 +142,7 @@ export class TripRepository extends BaseRepository {
     };
 
     if (routeId) where.routeId = routeId;
-    if (operatorId) where.operatorId = operatorId;
+
 
     if (travelDate) {
       const dayStart = new Date(`${travelDate}T00:00:00.000Z`);
@@ -212,7 +213,18 @@ export class TripRepository extends BaseRepository {
       order: [['departureTime', 'ASC']]
     });
 
+    const operators = [...new Map(rows.filter(t => t.operator).map(t => [t.operator.id, {
+      id: t.operator.id, name: t.operator.name
+    }])).values()];
+    const requiredAmenities = amenities?.split(',') || [];
     const filtered = rows.filter((trip) => {
+      if (operatorId && trip.operatorId !== operatorId) return false;
+      if (layout && trip.bus?.seatLayoutType !== layout) return false;
+      if (!requiredAmenities.every(key => trip.bus?.amenities?.[key])) return false;
+      if (!travelDate && departurePeriod) {
+        const hour = trip.departureTime.getUTCHours();
+        if (departurePeriod !== (hour < 12 ? 'MORNING' : hour < 18 ? 'AFTERNOON' : 'EVENING')) return false;
+      }
       const fares = (trip.route?.fareRules || []).flatMap((r) => r.versions || []);
       if (fares.length === 0) return minPriceMinor == null && maxPriceMinor == null;
       const minTripFare = Math.min(...fares.map((v) => Number(v.finalFareMinor)));
@@ -221,13 +233,18 @@ export class TripRepository extends BaseRepository {
       return true;
     });
 
+    const fare = t => Math.min(...(t.route?.fareRules || []).flatMap(r =>
+      (r.versions || []).map(v => Number(v.finalFareMinor))));
+    if (sortBy === 'lowest_price') filtered.sort((a,b) => fare(a) - fare(b));
+    if (sortBy === 'shortest_duration') filtered.sort((a,b) =>
+      (a.arrivalTime - a.departureTime) - (b.arrivalTime - b.departureTime));
     const total = filtered.length;
     const offset = (page - 1) * limit;
     const paged = filtered.slice(offset, offset + limit);
 
     return {
       items: paged,
-      meta: { total, page, limit, totalPages: Math.ceil(total / limit) || 1 }
+      meta: { operators, total, page, limit, totalPages: Math.ceil(total / limit) || 1 }
     };
   }
 

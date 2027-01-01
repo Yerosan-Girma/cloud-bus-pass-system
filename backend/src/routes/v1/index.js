@@ -17,10 +17,31 @@ import * as tripController from '../../controllers/trip.controller.js';
 import { validate } from '../../middleware/validate.js';
 import { listStationsQuerySchema } from '../../validators/trip.validator.js';
 
+import Joi from 'joi';
+import { authenticate, authorize } from '../../middleware/auth.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { SystemMeta, sequelize } from '../../models/index.js';
+import { auditLogRepository } from '../../repositories/auditLog.repository.js';
 import supportRoutes from './support.routes.js';
 
 const router = Router();
 router.use(supportRoutes);
+router.get('/notice', asyncHandler(async (_req, res) => {
+  const notice = await SystemMeta.findByPk('service_notice');
+  res.json({ data: { message: notice?.value || '' } });
+}));
+router.put('/admin/notice', authenticate, authorize('ADMIN'),
+  validate({ body: Joi.object({ message: Joi.string().trim().max(240).allow('').required() }) }),
+  asyncHandler(async (req, res) => {
+    await sequelize.transaction(async transaction => {
+      await SystemMeta.upsert({ key: 'service_notice', value: req.body.message }, { transaction });
+      await auditLogRepository.record({
+        actorUserId: req.user.id, actorRole: req.user.role, entityType: 'SystemMeta',
+        entityId: 'service_notice', action: 'NOTICE_UPDATED', afterState: req.body
+      }, { transaction });
+    });
+    res.json({ data: req.body });
+  }));
 
 router.use('/health', healthRoutes);
 router.use('/auth', authRoutes);
