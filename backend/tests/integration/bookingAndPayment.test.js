@@ -46,14 +46,46 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
 
   beforeAll(async () => {
     const adminLogin = await request(app).post('/api/v1/auth/login').send({
-      email: 'admin@cloudbus.local',
-      password: 'LocalPass123!'
+      email: process.env.ADMIN_EMAIL,
+      password: process.env.ADMIN_PASSWORD
     });
+    expect(adminLogin.status).toBe(200);
     adminToken = adminLogin.body.data.accessToken;
 
+    const tag = `${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
+    const opPass = 'BpOpPass#1';
+    const inspPass = 'BpInspPass#1';
+
+    const opCreate = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: `bp.op.${tag}@test.local`,
+        fullName: 'BP Test Operator',
+        role: 'OPERATOR',
+        password: opPass,
+        operatorId: '20000000-0000-4000-8000-000000000001'
+      });
+    expect(opCreate.status).toBe(201);
+    createdUserIds.push(opCreate.body.data.user.id);
+
+    const inspCreate = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: `bp.insp.${tag}@test.local`,
+        fullName: 'BP Test Inspector',
+        role: 'INSPECTOR',
+        password: inspPass,
+        operatorId: '20000000-0000-4000-8000-000000000001'
+      });
+    expect(inspCreate.status).toBe(201);
+    const inspectorId = inspCreate.body.data.user.id;
+    createdUserIds.push(inspectorId);
+
     const opLogin = await request(app).post('/api/v1/auth/login').send({
-      email: 'operator@cloudbus.local',
-      password: 'LocalPass123!'
+      email: opCreate.body.data.user.email,
+      password: opPass
     });
     operatorToken = opLogin.body.data.accessToken;
 
@@ -88,7 +120,7 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       .send({
         routeId: SEEDED_IDS.routeAddisAdama,
         busId: testBusId,
-        inspectorUserId: '10000000-0000-4000-8000-000000000003',
+        inspectorUserId: inspectorId,
         departureTime: dep.toISOString(),
         arrivalTime: arr.toISOString()
       });
@@ -115,6 +147,23 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       await Bus.destroy({ where: { id: createdBusIds } });
     }
     if (createdUserIds.length > 0) {
+      const createdFareVersions = await FareVersion.findAll({
+        where: { createdBy: createdUserIds },
+        attributes: ['id', 'fareRuleId'],
+        raw: true
+      });
+      await FareVersion.destroy({ where: { createdBy: createdUserIds } });
+      for (const fareRuleId of [...new Set(createdFareVersions.map((fv) => fv.fareRuleId))]) {
+        const latest = await FareVersion.findOne({
+          where: { fareRuleId },
+          order: [['versionNumber', 'DESC']]
+        });
+        if (latest && latest.effectiveTo !== null) {
+          await latest.update({ effectiveTo: null });
+        }
+      }
+      await sequelize.models.SupportTicket.destroy({ where: { userId: createdUserIds } });
+      await OperatorStaff.destroy({ where: { userId: createdUserIds } });
       await IdempotencyRecord.destroy({ where: { userId: createdUserIds } });
       await Notification.destroy({ where: { userId: createdUserIds } });
       await RefreshToken.destroy({ where: { userId: createdUserIds } });

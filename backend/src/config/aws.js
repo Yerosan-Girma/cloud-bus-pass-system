@@ -34,7 +34,7 @@ export function buildAwsClientConfig() {
       secretAccessKey: env.aws.secretAccessKey
     };
   } else if (env.aws.endpointUrl && isLocalEndpoint(env.aws.endpointUrl)) {
-    config.endpoint = env.aws.endpointUrl;
+    throw new Error('Safety guard: production cannot connect to a local AWS/LocalStack endpoint');
   }
 
   return config;

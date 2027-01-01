@@ -117,10 +117,14 @@ export class OperatorService {
   }
 
   async createOperator(payload, actorContext) {
-    const owner = await User.findByPk(payload.ownerUserId);
+    const owner = payload.ownerUserId
+      ? await User.findByPk(payload.ownerUserId)
+      : await User.findOne({ where: { email: String(payload.ownerEmail).trim().toLowerCase() } });
     if (!owner) {
       throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Owner user not found', { code: 'USER_NOT_FOUND' });
     }
+
+    const { ownerEmail: _ignored, ...opFields } = payload;
 
     return sequelize.transaction(async (transaction) => {
       if (owner.role === USER_ROLES.PASSENGER) {
@@ -128,7 +132,8 @@ export class OperatorService {
       }
       const op = await this.operators.create(
         {
-          ...payload,
+          ...opFields,
+          ownerUserId: owner.id,
           code: String(payload.code).trim().toUpperCase()
         },
         { transaction }
@@ -177,13 +182,24 @@ export class OperatorService {
     return this.operators.listStaff(operatorId);
   }
 
-  async assignStaff(user, { operatorId: reqOpId, userId, staffRole, isActive = true }, actorContext) {
+  async assignStaff(user, { operatorId: reqOpId, userId, email, staffRole, isActive = true }, _actorContext) {
     const operatorId = await this.resolvePrimaryOperatorId(user, reqOpId);
-    const staffUser = await User.findByPk(userId);
+    const staffUser = userId
+      ? await User.findByPk(userId)
+      : await User.findOne({ where: { email: String(email).trim().toLowerCase() } });
     if (!staffUser) {
-      throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Staff user not found', { code: 'USER_NOT_FOUND' });
+      throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Staff user not found with that email or ID', {
+        code: 'USER_NOT_FOUND'
+      });
     }
-    return this.operators.upsertStaff({ operatorId, userId, staffRole, isActive });
+    if (staffRole === 'INSPECTOR' && staffUser.role === USER_ROLES.PASSENGER) {
+      throw new ApiError(
+        HTTP_STATUS.BAD_REQUEST,
+        'User must first be assigned the INSPECTOR or OPERATOR role by an administrator before serving as an inspector',
+        { code: 'INVALID_STAFF_ROLE' }
+      );
+    }
+    return this.operators.upsertStaff({ operatorId, userId: staffUser.id, staffRole, isActive });
   }
 
   // --- Stations ---

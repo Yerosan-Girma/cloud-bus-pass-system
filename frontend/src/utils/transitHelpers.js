@@ -20,7 +20,9 @@ export function calcDurationMinutes(departureTime, arrivalTime) {
 
 export function getDeparturePeriod(dateIso) {
   if (!dateIso) return 'MORNING';
-  const hour = new Date(dateIso).getHours();
+  const date = new Date(dateIso);
+  if (Number.isNaN(date.getTime())) return 'MORNING';
+  const hour = (date.getUTCHours() + 3) % 24;
   if (hour < 12) return 'MORNING';
   if (hour < 18) return 'AFTERNOON';
   return 'EVENING';

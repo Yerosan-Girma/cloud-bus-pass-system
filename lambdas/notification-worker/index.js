@@ -6,7 +6,7 @@ export const handler = async (event, context = {}) => {
     const record = records[idx];
     const parsed = typeof record?.body === 'string' ? safeParse(record.body) : record;
     const message = parsed?.Message || record?.Sns?.Message;
-    const envelope = message ? JSON.parse(message) : parsed;
+    const envelope = message ? safeParse(message) : parsed;
     if (envelope?.payload?.userId) {
       const dispatch = context.dispatchNotificationFn || (async (input) => {
         const { notificationService } = await import('../../backend/src/services/notification/notification.service.js');

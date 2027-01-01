@@ -393,5 +393,20 @@ describe('Admin Paginated Lists, Security Field Exclusion, and Analytics Endpoin
     expect(rev.dailyTrend.length).toBeGreaterThanOrEqual(1);
     expect(Array.isArray(rev.routeBreakdown)).toBe(true);
     expect(rev.routeBreakdown.length).toBeGreaterThanOrEqual(1);
+
+    // DLQ queue metrics resolve queue names (not undefined) cleanly in cloud monitoring
+    const dlqMetrics = (dash.systemHealth?.queueStatus || []).filter((q) => String(q.queueName).includes('dlq'));
+    expect(dlqMetrics).toHaveLength(2);
+    expect(dlqMetrics.every((q) => Boolean(q.queueName))).toBe(true);
+  });
+
+  test('GET /api/v1/trips rejects identical origin & destination and respects Africa/Addis_Ababa date filter', async () => {
+    const sameRes = await request(app).get('/api/v1/trips?origin=Adama&destination=adama');
+    expect(sameRes.status).toBe(400);
+    expect(sameRes.body.code).toBe('SAME_ORIGIN_DESTINATION');
+
+    const dateRes = await request(app).get('/api/v1/trips?origin=Addis&destination=Hawassa&travelDate=2027-01-01');
+    expect(dateRes.status).toBe(200);
+    expect(Array.isArray(dateRes.body.data)).toBe(true);
   });
 });

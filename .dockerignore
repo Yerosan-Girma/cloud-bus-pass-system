@@ -8,5 +8,13 @@
 **/*.pem
 **/*.key
 **/test-results
+playwright-report
+playwright.config.js
+**/tests
+/docs/
+.github
+infrastructure
+scripts
+README.md
 **/localstack_data
 **/postgres_data

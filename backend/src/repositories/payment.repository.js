@@ -1,9 +1,71 @@
 import { BaseRepository } from './base.repository.js';
-import { Payment, Booking, BusPass, Refund } from '../models/index.js';
+import {
+  Payment,
+  Booking,
+  BusPass,
+  BusPassPlan,
+  BusOperator,
+  Trip,
+  Route,
+  Station,
+  Refund
+} from '../models/index.js';
 
 export class PaymentRepository extends BaseRepository {
   constructor() {
     super(Payment);
+  }
+
+  async findByIdWithDetails(paymentId, { transaction = null } = {}) {
+    return this.model.findByPk(paymentId, {
+      include: [
+        {
+          model: Booking,
+          as: 'booking',
+          include: [
+            {
+              model: Trip,
+              as: 'trip',
+              include: [
+                { model: BusOperator, as: 'operator', attributes: ['id', 'name', 'code'] },
+                {
+                  model: Route,
+                  as: 'route',
+                  include: [
+                    { model: Station, as: 'originStation' },
+                    { model: Station, as: 'destinationStation' }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          model: BusPass,
+          as: 'busPass',
+          attributes: { exclude: ['tokenId', 'qrTokenHash'] },
+          include: [
+            {
+              model: BusPassPlan,
+              as: 'plan',
+              include: [
+                { model: BusOperator, as: 'operator', attributes: ['id', 'name', 'code'] },
+                {
+                  model: Route,
+                  as: 'route',
+                  include: [
+                    { model: Station, as: 'originStation' },
+                    { model: Station, as: 'destinationStation' }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        { model: Refund, as: 'refunds' }
+      ],
+      transaction
+    });
   }
 
   async findByReference(paymentReference, { transaction = null, lock = false } = {}) {

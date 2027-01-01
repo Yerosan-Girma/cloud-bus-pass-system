@@ -21,6 +21,9 @@ const TripDetailsPage = lazy(() =>
 const BookingCheckoutPage = lazy(() =>
   import('../pages/public/BookingCheckoutPage.jsx').then((m) => ({ default: m.BookingCheckoutPage }))
 );
+const PassCheckoutPage = lazy(() =>
+  import('../pages/public/PassCheckoutPage.jsx').then((m) => ({ default: m.PassCheckoutPage }))
+);
 const PaymentStatusPage = lazy(() =>
   import('../pages/public/PaymentStatusPage.jsx').then((m) => ({ default: m.PaymentStatusPage }))
 );
@@ -236,6 +239,7 @@ export function AppRoutes() {
         <Route path={APP_ROUTES.TRIP_DETAILS} element={<TripDetailsPage />} />
         <Route path={APP_ROUTES.TRIP_SEATS} element={<TripDetailsPage />} />
         <Route path={APP_ROUTES.PASSES} element={<PassPlansPage />} />
+        <Route path={APP_ROUTES.PASS_CHECKOUT} element={<ProtectedRoute><PassCheckoutPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.PASS_DETAILS} element={<PassDetailsPage />} />
         <Route path={APP_ROUTES.ABOUT} element={<AboutPage />} />
         <Route path={APP_ROUTES.CONTACT} element={<ContactPage />} />

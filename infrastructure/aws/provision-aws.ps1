@@ -80,6 +80,11 @@ if ($LASTEXITCODE -ne 0) {
     '[{"IndexName":"eventType-occurredAt-index","KeySchema":[{"AttributeName":"eventType","KeyType":"HASH"},{"AttributeName":"occurredAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
   )
 }
+Invoke-Aws @(
+  "dynamodb", "update-time-to-live",
+  "--table-name", $ddbTable,
+  "--time-to-live-specification", "Enabled=true,AttributeName=ttlEpoch"
+)
 
 Write-Host "==> Ensuring SQS queues, DLQs, RedrivePolicy, and SNS topic..."
 $bookingDlqUrl = aws --profile $AwsProfile --region $Region sqs create-queue --queue-name "$ProjectPrefix-booking-dlq" --query 'QueueUrl' --output text

@@ -5,7 +5,8 @@ export const initiatePaymentSchema = {
     bookingId: Joi.string().uuid().optional(),
     busPassId: Joi.string().uuid().optional(),
     idempotencyKey: Joi.string().trim().min(8).max(128).required(),
-    simulateOutcome: Joi.string().valid('PENDING', 'SUCCEEDED', 'FAILED', 'DELAYED').default('PENDING')
+    simulateOutcome: Joi.string().valid('PENDING', 'SUCCEEDED', 'FAILED', 'DELAYED').default('PENDING'),
+    renewal: Joi.boolean().default(false)
   }).xor('bookingId', 'busPassId')
 };
 

@@ -3,7 +3,7 @@ FROM node:22-slim AS base
 WORKDIR /app
 
 # Copy workspace manifests first for efficient dependency layer caching
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY frontend/package.json ./frontend/
 COPY backend/package.json ./backend/
 COPY shared/package.json ./shared/
@@ -13,7 +13,7 @@ COPY lambdas/notification-worker/package.json ./lambdas/notification-worker/
 COPY lambdas/booking-expiration/package.json ./lambdas/booking-expiration/
 COPY lambdas/event-processor/package.json ./lambdas/event-processor/
 
-RUN npm install --workspace=backend --workspace=shared --workspace=lambdas/ticket-generator --workspace=lambdas/receipt-generator --workspace=lambdas/notification-worker --workspace=lambdas/booking-expiration --workspace=lambdas/event-processor
+RUN npm ci --workspace=backend --workspace=shared --workspace=lambdas/ticket-generator --workspace=lambdas/receipt-generator --workspace=lambdas/notification-worker --workspace=lambdas/booking-expiration --workspace=lambdas/event-processor --no-audit --no-fund
 
 COPY shared ./shared
 COPY lambdas ./lambdas

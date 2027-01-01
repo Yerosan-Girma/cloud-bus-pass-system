@@ -22,6 +22,13 @@ function loadCachedUser() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => loadCachedUser());
   const [loadingSession, setLoadingSession] = useState(Boolean(getStoredAccessToken()));
+  const [justLoggedOut, setJustLoggedOut] = useState(false);
+
+  useEffect(() => {
+    if (!justLoggedOut) return undefined;
+    const timer = setTimeout(() => setJustLoggedOut(false), 150);
+    return () => clearTimeout(timer);
+  }, [justLoggedOut]);
 
   const cache = useQueryClient();
   useLiveUpdates(null, loadingSession ? null : user?.id);
@@ -55,6 +62,7 @@ export function AuthProvider({ children }) {
   }, [refreshProfile]);
 
   const login = useCallback(async (credentials) => {
+    setJustLoggedOut(false);
     const data = await authService.login(credentials);
     setStoredSession(data.accessToken, data.user);
     setUser(data.user);
@@ -62,6 +70,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const register = useCallback(async (payload) => {
+    setJustLoggedOut(false);
     const data = await authService.register(payload);
     setStoredSession(data.accessToken, data.user);
     setUser(data.user);
@@ -69,29 +78,34 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
+    const token = getStoredAccessToken();
+    setJustLoggedOut(true);
+    cache.clear();
+    setStoredSession(null, null);
+    setUser(null);
     try {
-      await authService.logout();
+      await authService.logout(token);
     } catch {
-      // Clear local session regardless
-    } finally {
-      cache.clear();
-      setStoredSession(null, null);
-      setUser(null);
+      // Local session is already cleared
     }
   }, [cache]);
+
+  const clearJustLoggedOut = useCallback(() => setJustLoggedOut(false), []);
 
   const value = useMemo(
     () => ({
       user,
       isAuthenticated: Boolean(user),
       loadingSession,
+      justLoggedOut,
+      clearJustLoggedOut,
       setUser,
       login,
       register,
       logout,
       refreshProfile
     }),
-    [user, loadingSession, login, register, logout, refreshProfile]
+    [user, loadingSession, justLoggedOut, clearJustLoggedOut, login, register, logout, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

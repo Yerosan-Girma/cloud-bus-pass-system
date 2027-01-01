@@ -46,7 +46,7 @@ export class BookingRepository extends BaseRepository {
         },
         { model: BookingSeat, as: 'bookingSeats' },
         { model: Payment, as: 'payments' },
-        { model: Ticket, as: 'tickets' },
+        { model: Ticket, as: 'tickets', attributes: { exclude: ['tokenId', 'qrTokenHash'] } },
         { model: Refund, as: 'refunds' }
       ],
       transaction
@@ -78,7 +78,7 @@ export class BookingRepository extends BaseRepository {
           ]
         },
         { model: BookingSeat, as: 'bookingSeats' },
-        { model: Ticket, as: 'tickets' }
+        { model: Ticket, as: 'tickets', attributes: { exclude: ['tokenId', 'qrTokenHash'] } }
       ],
       distinct: true,
       limit,

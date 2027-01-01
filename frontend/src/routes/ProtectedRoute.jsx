@@ -9,7 +9,7 @@ const UnauthorizedPage = lazy(() =>
 );
 
 export function ProtectedRoute({ children, allowedRoles = null }) {
-  const { user, isAuthenticated, loadingSession } = useAuth();
+  const { user, isAuthenticated, loadingSession, justLoggedOut } = useAuth();
   const location = useLocation();
 
   if (loadingSession) {
@@ -21,6 +21,9 @@ export function ProtectedRoute({ children, allowedRoles = null }) {
   }
 
   if (!isAuthenticated) {
+    if (justLoggedOut) {
+      return <Navigate to={APP_ROUTES.HOME} replace />;
+    }
     const nextUrl = `${location.pathname}${location.search}`;
     return <Navigate to={`${APP_ROUTES.LOGIN}?next=${encodeURIComponent(nextUrl)}`} replace />;
   }

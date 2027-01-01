@@ -58,6 +58,8 @@ jobs:
       - name: Run database migrations and seeders
         env:
           DATABASE_URL: postgresql://postgres:local_password@localhost:5432/Ticket
+          ADMIN_EMAIL: ci-admin@cloudbus.test
+          ADMIN_PASSWORD: CiAdminPass!2026
         run: |
           npm --workspace=backend run migrate
           npm --workspace=backend run seed
@@ -79,6 +81,8 @@ jobs:
         env:
           NODE_ENV: test
           DATABASE_URL: postgresql://postgres:local_password@localhost:5432/Ticket
+          ADMIN_EMAIL: ci-admin@cloudbus.test
+          ADMIN_PASSWORD: CiAdminPass!2026
           JWT_ACCESS_SECRET: ci-test-access-secret-value-at-least-32-chars
           JWT_REFRESH_SECRET: ci-test-refresh-secret-value-at-least-32-chars
           AWS_ENDPOINT_URL: http://localhost:4566

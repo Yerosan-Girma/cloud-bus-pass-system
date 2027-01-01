@@ -57,12 +57,13 @@ export class PaymentService {
   }
 
   async initiatePayment(user, payload, actorContext = {}, { renewal = false } = {}) {
+    const isRenewal = Boolean(renewal || payload.renewal);
     const existingByIdempotency = await this.payments.findByIdempotencyKey(payload.idempotencyKey);
     if (existingByIdempotency) {
       if (existingByIdempotency.userId !== user.id ||
           (existingByIdempotency.bookingId ?? null) !== (payload.bookingId ?? null) ||
           (existingByIdempotency.busPassId ?? null) !== (payload.busPassId ?? null) ||
-          Boolean(existingByIdempotency.metadata?.renewal) !== renewal) {
+          Boolean(existingByIdempotency.metadata?.renewal) !== isRenewal) {
         throw new ApiError(HTTP_STATUS.CONFLICT, 'Payment key was used for a different request', {
           code: 'IDEMPOTENCY_CONFLICT'
         });
@@ -149,8 +150,19 @@ export class PaymentService {
             code: 'PASS_ACCESS_FORBIDDEN'
           });
         }
-        if (busPass.status === PASS_STATUS.REVOKED || (!renewal && busPass.status !== PASS_STATUS.INACTIVE)) {
+        if (busPass.status === PASS_STATUS.REVOKED || (!isRenewal && busPass.status !== PASS_STATUS.INACTIVE)) {
           throw new ApiError(409, 'Pass cannot be paid in this state', { code: 'INVALID_PASS_STATE' });
+        }
+        if (!isRenewal) {
+          const alreadyPaid = await Payment.findOne({
+            where: { busPassId: busPass.id, status: PAYMENT_STATUS.SUCCEEDED },
+            transaction
+          });
+          if (alreadyPaid) {
+            throw new ApiError(HTTP_STATUS.CONFLICT, 'Bus pass already has a completed payment', {
+              code: 'ALREADY_PAID'
+            });
+          }
         }
         const plan = await BusPassPlan.findByPk(busPass.planId, { transaction });
         if (!plan || !plan.isActive) {
@@ -185,7 +197,7 @@ export class PaymentService {
           status: initResult.status || PAYMENT_STATUS.INITIATED,
           idempotencyKey: payload.idempotencyKey,
           metadata: {
-            renewal,
+            renewal: isRenewal,
             checkoutUrl: initResult.checkoutUrl,
             simulatedOutcome: payload.simulateOutcome || 'PENDING',
             processedWebhookEvents: []
@@ -412,8 +424,10 @@ export class PaymentService {
               channel: 'IN_APP',
               eventType: 'PAYMENT_FAILED',
               title: 'Payment Failed',
-              message: `Payment ${payment.paymentReference} did not succeed. Please retry before your hold expires.`,
-              metadata: { paymentId: payment.id, bookingId: payment.bookingId }
+              message: payment.busPassId
+                ? `Payment ${payment.paymentReference} did not succeed. Please retry your bus pass payment.`
+                : `Payment ${payment.paymentReference} did not succeed. Please retry before your hold expires.`,
+              metadata: { paymentId: payment.id, bookingId: payment.bookingId, busPassId: payment.busPassId }
             },
             { transaction }
           );
@@ -792,7 +806,7 @@ export class PaymentService {
   }
 
   async getPaymentById(user, paymentId) {
-    const payment = await this.payments.findByPk(paymentId);
+    const payment = await this.payments.findByIdWithDetails(paymentId);
     if (!payment) {
       throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Payment not found', { code: 'PAYMENT_NOT_FOUND' });
     }

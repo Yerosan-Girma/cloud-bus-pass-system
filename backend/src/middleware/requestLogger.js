@@ -5,6 +5,7 @@ export function requestLogger(req, res, next) {
   const start = Date.now();
   const requestId = req.headers['x-request-id'] || generateId('req');
   req.requestId = requestId;
+  req.correlationId = requestId;
   res.setHeader('x-request-id', requestId);
 
   res.on('finish', () => {

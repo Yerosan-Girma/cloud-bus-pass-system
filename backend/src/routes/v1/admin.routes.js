@@ -8,6 +8,7 @@ import { validate } from '../../middleware/validate.js';
 import { USER_ROLES } from '../../constants/index.js';
 import {
   listUsersQuerySchema,
+  createUserSchema,
   updateUserStatusSchema,
   updateUserRoleSchema,
   listAuditLogsQuerySchema
@@ -26,6 +27,7 @@ const router = Router();
 router.use(authenticate, authorize(USER_ROLES.ADMIN));
 
 router.get('/users', validate(listUsersQuerySchema), adminUserController.listUsers);
+router.post('/users', validate(createUserSchema), adminUserController.createUser);
 router.patch('/users/:id/status', validate(updateUserStatusSchema), adminUserController.updateUserStatus);
 router.patch('/users/:id/role', validate(updateUserRoleSchema), adminUserController.updateUserRole);
 router.get('/audit-logs', validate(listAuditLogsQuerySchema), adminUserController.listAuditLogs);

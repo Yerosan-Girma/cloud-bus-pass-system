@@ -3,14 +3,15 @@ import { BUS_STATUS, STAFF_ROLE, TRIP_STATUS } from '../constants/index.js';
 
 export const createOperatorSchema = {
   body: Joi.object({
-    ownerUserId: Joi.string().uuid().required(),
+    ownerUserId: Joi.string().uuid().optional(),
+    ownerEmail: Joi.string().trim().email({ tlds: { allow: false } }).optional(),
     name: Joi.string().trim().min(2).max(160).required(),
     code: Joi.string().trim().min(2).max(40).required(),
     contactEmail: Joi.string().trim().email({ tlds: { allow: false } }).required(),
     contactPhone: Joi.string().trim().min(7).max(32).required(),
     licenseNumber: Joi.string().trim().min(3).max(80).required(),
     logoS3Key: Joi.string().max(255).allow(null, '').optional()
-  })
+  }).or('ownerUserId', 'ownerEmail')
 };
 
 export const updateOperatorSchema = {
@@ -27,10 +28,11 @@ export const updateOperatorSchema = {
 export const assignStaffSchema = {
   body: Joi.object({
     operatorId: Joi.string().uuid().optional(),
-    userId: Joi.string().uuid().required(),
+    userId: Joi.string().uuid().optional(),
+    email: Joi.string().trim().email({ tlds: { allow: false } }).optional(),
     staffRole: Joi.string().valid(...Object.values(STAFF_ROLE)).required(),
     isActive: Joi.boolean().default(true)
-  })
+  }).or('userId', 'email')
 };
 
 export const createStationSchema = {

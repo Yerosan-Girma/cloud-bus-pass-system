@@ -4,6 +4,7 @@ import app from '../../src/app.js';
 import {
   sequelize,
   User,
+  OperatorStaff,
   Bus,
   BusSeat,
   Trip,
@@ -24,7 +25,7 @@ import {
 import { signMockWebhookPayload } from '../../src/integrations/payment/mockPayment.provider.js';
 
 const SEEDED_ROUTE_ADAMA = '50000000-0000-4000-8000-000000000001';
-const SEEDED_INSPECTOR_ID = '10000000-0000-4000-8000-000000000003';
+const SEEDED_OPERATOR_ID = '20000000-0000-4000-8000-000000000001';
 
 describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simultaneous Ticket/Pass Scans', () => {
   const createdUserIds = [];
@@ -38,11 +39,50 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
   let inspectorToken;
   let passengerTokens = [];
   let tripId;
+  let inspectorId;
 
   beforeAll(async () => {
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      email: process.env.ADMIN_EMAIL,
+      password: process.env.ADMIN_PASSWORD
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.body.data.accessToken;
+
+    const tag = `${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
+    const opPass = 'RaceOpPass#1';
+    const inspPass = 'RaceInspPass#1';
+
+    const opCreate = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: `race.op.${tag}@test.local`,
+        fullName: 'Race Operator',
+        role: 'OPERATOR',
+        password: opPass,
+        operatorId: SEEDED_OPERATOR_ID
+      });
+    expect(opCreate.status).toBe(201);
+    createdUserIds.push(opCreate.body.data.user.id);
+
+    const inspCreate = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: `race.insp.${tag}@test.local`,
+        fullName: 'Race Inspector',
+        role: 'INSPECTOR',
+        password: inspPass,
+        operatorId: SEEDED_OPERATOR_ID
+      });
+    expect(inspCreate.status).toBe(201);
+    inspectorId = inspCreate.body.data.user.id;
+    createdUserIds.push(inspectorId);
+
     const [opLogin, inspLogin] = await Promise.all([
-      request(app).post('/api/v1/auth/login').send({ email: 'operator@cloudbus.local', password: 'LocalPass123!' }),
-      request(app).post('/api/v1/auth/login').send({ email: 'inspector@cloudbus.local', password: 'LocalPass123!' })
+      request(app).post('/api/v1/auth/login').send({ email: opCreate.body.data.user.email, password: opPass }),
+      request(app).post('/api/v1/auth/login').send({ email: inspCreate.body.data.user.email, password: inspPass })
     ]);
     operatorToken = opLogin.body.data.accessToken;
     inspectorToken = inspLogin.body.data.accessToken;
@@ -76,7 +116,7 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
       .send({
         routeId: SEEDED_ROUTE_ADAMA,
         busId: busRes.body.data.bus.id,
-        inspectorUserId: SEEDED_INSPECTOR_ID,
+        inspectorUserId: inspectorId,
         departureTime: new Date(Date.now() + 120 * 3600_000).toISOString(),
         arrivalTime: new Date(Date.now() + 122 * 3600_000).toISOString()
       });
@@ -111,6 +151,7 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
       await Bus.destroy({ where: { id: createdBusIds } });
     }
     if (createdUserIds.length > 0) {
+      await OperatorStaff.destroy({ where: { userId: createdUserIds } });
       await IdempotencyRecord.destroy({ where: { userId: createdUserIds } });
       await Notification.destroy({ where: { userId: createdUserIds } });
       await RefreshToken.destroy({ where: { userId: createdUserIds } });
@@ -308,7 +349,7 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
     const schedule = await Trip.findByPk(tripId);
     const nextTrip = await Trip.create({
       availableSeats: 0, operatorId: schedule.operatorId, routeId: schedule.routeId, busId: schedule.busId,
-      inspectorUserId: SEEDED_INSPECTOR_ID, departureTime: new Date(Date.now() + 130 * 3600000),
+      inspectorUserId: inspectorId, departureTime: new Date(Date.now() + 130 * 3600000),
       arrivalTime: new Date(Date.now() + 132 * 3600000)
     });
     createdTripIds.push(nextTrip.id);

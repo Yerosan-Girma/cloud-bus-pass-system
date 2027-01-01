@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import jsQR from 'jsqr';
 import {
@@ -11,17 +11,15 @@ import {
   FileCheck2,
   Flashlight,
   History,
-  Lock,
   QrCode,
   RefreshCw,
   ScanLine,
   ShieldAlert,
   StopCircle,
-  User,
   XCircle
 } from 'lucide-react';
 import { APP_ROUTES } from '../../constants/index.js';
-import { authService, inspectorService, operatorService, passService, ticketService } from '../../services/apiServices.js';
+import { inspectorService, operatorService, passService, ticketService } from '../../services/apiServices.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { InspectorLayout } from '../../components/layout/RoleLayouts.jsx';
@@ -29,7 +27,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { Card } from '../../components/common/Card.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { EmptyState, ErrorAlert, SkeletonBlock } from '../../components/common/UiFeedback.jsx';
-import { FormField, PasswordInput, SearchInput, TextInput } from '../../components/forms/FormControls.jsx';
+import { FormField, SearchInput, TextInput } from '../../components/forms/FormControls.jsx';
+import { ProfileSettingsCards } from '../../components/dashboard/ProfileSettingsCards.jsx';
 import { formatUtcDateTime, makeIdempotencyKey } from '../../utils/formatCurrency.js';
 
 function VerdictPanel({ verdict, onReset }) {
@@ -652,35 +651,8 @@ export function InspectorHistoryPage() {
 }
 
 export function InspectorProfilePage() {
-  const { user, setUser, logout } = useAuth();
-  const toast = useToast();
-  const [fullName, setFullName] = useState(user?.fullName || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-
-  async function saveProfile(e) {
-    e.preventDefault();
-    try {
-      const updated = await authService.updateMe({ fullName, phone });
-      setUser(updated);
-      toast.success('Inspector profile updated');
-    } catch (err) {
-      toast.error(err.message);
-    }
-  }
-
-  async function changePass(e) {
-    e.preventDefault();
-    try {
-      await authService.updateMe({ currentPassword, newPassword });
-      setCurrentPassword('');
-      setNewPassword('');
-      toast.success('Password updated');
-    } catch (err) {
-      toast.error(err.message);
-    }
-  }
+  const { logout } = useAuth();
+  const navigate = useNavigate();
 
   return (
     <InspectorLayout>
@@ -690,35 +662,18 @@ export function InspectorProfilePage() {
             <h1 className="text-page-heading font-heading text-[#0F172A]">Inspector Profile</h1>
             <p className="text-sm text-[#64748B]">Manage inspector profile and password security.</p>
           </div>
-          <Button variant="danger" size="sm" onClick={() => logout()}>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={async () => {
+              navigate(APP_ROUTES.HOME, { replace: true });
+              await logout();
+            }}
+          >
             Sign Out
           </Button>
         </div>
-        <div className="grid gap-6 md:grid-cols-2">
-        <Card title="Inspector Profile">
-          <form onSubmit={saveProfile} className="space-y-4">
-            <FormField id="ip-name" label="Full Name">
-              <TextInput id="ip-name" icon={User} value={fullName} onChange={(e) => setFullName(e.target.value)} />
-            </FormField>
-            <FormField id="ip-phone" label="Phone">
-              <TextInput id="ip-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </FormField>
-            <Button type="submit">Save Profile</Button>
-          </form>
-        </Card>
-
-        <Card title="Change Password">
-          <form onSubmit={changePass} className="space-y-4">
-            <FormField id="ip-cp" label="Current Password">
-              <PasswordInput id="ip-cp" icon={Lock} value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-            </FormField>
-            <FormField id="ip-np" label="New Password">
-              <PasswordInput id="ip-np" icon={Lock} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-            </FormField>
-            <Button type="submit" variant="secondary">Update Password</Button>
-          </form>
-        </Card>
-      </div>
+        <ProfileSettingsCards idPrefix="ip" roleLabel="Inspector" />
       </div>
     </InspectorLayout>
   );

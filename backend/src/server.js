@@ -13,6 +13,10 @@ const server = app.listen(env.port, () => {
   });
 });
 
+// Prevent premature TCP connection resets behind AWS ALB (60s default idle timeout)
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+
 async function shutdown(signal) {
   logger.info(`Received ${signal}; shutting down gracefully...`);
   server.close(async () => {

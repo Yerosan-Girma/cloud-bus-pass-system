@@ -1,14 +1,19 @@
 import { QRCodeSVG } from 'qrcode.react';
-import { Calendar, CreditCard, RefreshCw, Route, ShieldCheck, Zap } from 'lucide-react';
+import { Calendar, Clock, CreditCard, Lock, RefreshCw, Route, ShieldCheck, Zap } from 'lucide-react';
 import { BrandLogo } from '../common/BrandLogo.jsx';
 import { StatusBadge } from '../common/StatusBadge.jsx';
 import { Button } from '../common/Button.jsx';
 import { formatDateShort, formatMoney } from '../../utils/formatCurrency.js';
 
-export function DigitalPassCard({ busPass, onActivate, onRenew, busy = false }) {
+export function DigitalPassCard({ busPass, onActivate, onRenew, onCompletePayment, busy = false }) {
   if (!busPass) return null;
 
   const plan = busPass.plan || {};
+  const payments = busPass.payments || [];
+  const latestPayment = payments[0] || null;
+  const hasSucceededPayment =
+    busPass.status !== 'INACTIVE' || payments.some((p) => p.status === 'SUCCEEDED');
+  const paymentPending = busPass.status === 'INACTIVE' && !hasSucceededPayment;
   const maxRides = plan.maxRides;
   const remaining = busPass.remainingRides;
   const ridePercent =
@@ -33,7 +38,12 @@ export function DigitalPassCard({ busPass, onActivate, onRenew, busy = false }) 
             {String(plan.planType || 'PASS').replace(/_/g, ' ')}
           </span>
         </div>
-        <StatusBadge status={busPass.status} />
+        <div className="flex items-center gap-2">
+          {paymentPending && (
+            <StatusBadge status={latestPayment?.status || 'PENDING_PAYMENT'} />
+          )}
+          <StatusBadge status={busPass.status} />
+        </div>
       </div>
 
       <div className="grid gap-5 p-5 sm:grid-cols-12 sm:items-center">
@@ -91,13 +101,19 @@ export function DigitalPassCard({ busPass, onActivate, onRenew, busy = false }) 
               {plan.priceMinor ? formatMoney(plan.priceMinor, plan.currency) : ''}
             </span>
             <div className="flex flex-wrap gap-2">
-              {busPass.status === 'INACTIVE' && onActivate && (
+              {paymentPending && onCompletePayment && (
+                <Button size="sm" loading={busy} onClick={() => onCompletePayment(busPass)}>
+                  <Lock className="h-3.5 w-3.5" />
+                  {latestPayment?.status === 'FAILED' ? 'Retry Payment' : 'Complete Payment'}
+                </Button>
+              )}
+              {!paymentPending && busPass.status === 'INACTIVE' && onActivate && (
                 <Button size="sm" loading={busy} onClick={() => onActivate(busPass.id)}>
                   <Zap className="h-3.5 w-3.5" />
                   Activate Pass
                 </Button>
               )}
-              {busPass.status !== 'REVOKED' && onRenew && (
+              {!paymentPending && busPass.status !== 'REVOKED' && onRenew && (
                 <Button size="sm" variant="outline" loading={busy} onClick={() => onRenew(busPass.id)}>
                   <RefreshCw className="h-3.5 w-3.5" />
                   Renew
@@ -108,16 +124,34 @@ export function DigitalPassCard({ busPass, onActivate, onRenew, busy = false }) 
         </div>
 
         {/* Pass QR Panel */}
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3.5 sm:col-span-4">
-          {busPass.qrToken ? (
-            <QRCodeSVG value={busPass.qrToken} size={120} level="M" bgColor="#FFFFFF" fgColor="#0F172A" />
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-3.5 sm:col-span-4 text-center">
+          {paymentPending ? (
+            <div className="flex flex-col items-center justify-center py-4 text-xs text-[#64748B]">
+              <Clock className="h-8 w-8 text-[#D97706] mb-2" />
+              <p className="font-semibold text-[#0F172A]">Awaiting Payment</p>
+              <p className="mt-1 text-[11px]">
+                Complete payment verification to unlock QR boarding.
+              </p>
+            </div>
+          ) : busPass.qrToken ? (
+            <>
+              <QRCodeSVG value={busPass.qrToken} size={120} level="M" bgColor="#FFFFFF" fgColor="#0F172A" />
+              <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[#64748B]">
+                <ShieldCheck className="h-3 w-3 text-[#0D9488]" />
+                Inspector QR
+              </span>
+            </>
           ) : busPass.qrDataUrl ? (
-            <img src={busPass.qrDataUrl} alt={busPass.passReference} className="h-28 w-28" />
-          ) : null}
-          <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[#64748B]">
-            <ShieldCheck className="h-3 w-3 text-[#0D9488]" />
-            Inspector QR
-          </span>
+            <>
+              <img src={busPass.qrDataUrl} alt={busPass.passReference} className="h-28 w-28" />
+              <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[#64748B]">
+                <ShieldCheck className="h-3 w-3 text-[#0D9488]" />
+                Inspector QR
+              </span>
+            </>
+          ) : (
+            <span className="text-[11px] text-[#64748B]">QR unavailable</span>
+          )}
         </div>
       </div>
     </article>

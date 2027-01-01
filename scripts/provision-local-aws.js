@@ -13,7 +13,9 @@ import {
 import {
   DynamoDBClient,
   DescribeTableCommand,
-  CreateTableCommand
+  CreateTableCommand,
+  DescribeTimeToLiveCommand,
+  UpdateTimeToLiveCommand
 } from '@aws-sdk/client-dynamodb';
 import {
   SQSClient,
@@ -216,9 +218,10 @@ async function ensureBucket(bucketName, { isPrivate = true } = {}) {
 }
 
 async function ensureDynamoTable(tableName) {
+  let tableArn;
   try {
     const desc = await dynamodb.send(new DescribeTableCommand({ TableName: tableName }));
-    return desc.Table.TableArn;
+    tableArn = desc.Table.TableArn;
   } catch {
     const created = await dynamodb.send(
       new CreateTableCommand({
@@ -246,8 +249,28 @@ async function ensureDynamoTable(tableName) {
         ]
       })
     );
-    return created.TableDescription.TableArn;
+    tableArn = created.TableDescription.TableArn;
   }
+
+  try {
+    const ttlDesc = await dynamodb.send(new DescribeTimeToLiveCommand({ TableName: tableName }));
+    const ttlStatus = ttlDesc.TimeToLiveDescription?.TimeToLiveStatus;
+    if (!['ENABLED', 'ENABLING'].includes(ttlStatus)) {
+      await dynamodb.send(
+        new UpdateTimeToLiveCommand({
+          TableName: tableName,
+          TimeToLiveSpecification: {
+            Enabled: true,
+            AttributeName: 'ttlEpoch'
+          }
+        })
+      );
+    }
+  } catch {
+    // Some older mock implementations omit TTL metadata; real AWS and current LocalStack support it
+  }
+
+  return tableArn;
 }
 
 async function ensureQueue(queueName, dlqArn = null) {

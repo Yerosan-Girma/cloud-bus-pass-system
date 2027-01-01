@@ -12,6 +12,15 @@ dotenv.config({ path: path.join(MONOREPO_ROOT, '.env') });
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 
+function isLocalUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return ['localhost', '127.0.0.1', '[::1]', 'host.docker.internal'].includes(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 if (nodeEnv === 'production') {
   for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'QR_SIGNING_SECRET']) {
     if (!process.env[name] || process.env[name].length < 32 || process.env[name].startsWith('local_dev_')) {
@@ -21,6 +30,36 @@ if (nodeEnv === 'production') {
   if (!process.env.DATABASE_URL && !(process.env.DB_HOST && process.env.DB_USER && process.env.DB_NAME)) {
     throw new Error('Configure production PostgreSQL before starting the service');
   }
+  if (String(process.env.PAYMENT_PROVIDER || 'mock').toLowerCase() === 'mock') {
+    throw new Error('PAYMENT_PROVIDER=mock is forbidden in production');
+  }
+  if (String(process.env.PAYMENT_PROVIDER).toLowerCase() === 'chapa' && (!process.env.CHAPA_SECRET_KEY || !process.env.CHAPA_WEBHOOK_SECRET)) {
+    throw new Error('CHAPA_SECRET_KEY and CHAPA_WEBHOOK_SECRET must be set when PAYMENT_PROVIDER=chapa in production');
+  }
+  if (process.env.AWS_ENDPOINT_URL && isLocalUrl(process.env.AWS_ENDPOINT_URL)) {
+    throw new Error('LocalStack AWS_ENDPOINT_URL is forbidden in production');
+  }
+  if (process.env.AWS_ACCESS_KEY_ID === 'test' || process.env.AWS_SECRET_ACCESS_KEY === 'test') {
+    throw new Error('Development test AWS credentials are forbidden in production');
+  }
+  if ((process.env.DATABASE_URL || '').includes('local_password') || process.env.DB_PASSWORD === 'local_password') {
+    throw new Error('Default development database password is forbidden in production');
+  }
+  if (process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.length < 10) {
+    throw new Error('Development or short ADMIN_PASSWORD is forbidden in production');
+  }
+}
+
+function buildCorsOrigins(frontendUrl) {
+  const raw = process.env.CORS_ORIGINS || '';
+  const list = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (frontendUrl && !list.includes(frontendUrl)) {
+    list.unshift(frontendUrl);
+  }
+  return list;
 }
 
 function buildDatabaseUrl() {
@@ -44,6 +83,7 @@ export const env = Object.freeze({
   isTest: nodeEnv === 'test',
   port: Number(process.env.PORT || 5000),
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
+  corsOrigins: buildCorsOrigins(process.env.FRONTEND_URL || 'http://localhost:5173'),
   databaseUrl: buildDatabaseUrl(),
   db: {
     host: process.env.DB_HOST || null,
@@ -67,8 +107,11 @@ export const env = Object.freeze({
     s3AssetBucket: process.env.AWS_S3_ASSET_BUCKET || 'bus-pass-assets-local',
     dynamoTable: process.env.AWS_DYNAMODB_TABLE || 'bus-pass-events-local',
     sqsBookingQueueName: process.env.AWS_SQS_QUEUE_NAME || 'bus-pass-booking-queue-local',
+    sqsBookingDlqName: process.env.AWS_SQS_BOOKING_DLQ_NAME || 'bus-pass-booking-dlq-local',
     sqsNotificationQueueName:
       process.env.AWS_SQS_NOTIFICATION_QUEUE_NAME || 'bus-pass-notification-queue-local',
+    sqsNotificationDlqName:
+      process.env.AWS_SQS_NOTIFICATION_DLQ_NAME || 'bus-pass-notification-dlq-local',
     snsTopicName: process.env.AWS_SNS_TOPIC_NAME || 'bus-pass-notifications-local'
   },
   paymentProvider: process.env.PAYMENT_PROVIDER || 'mock',

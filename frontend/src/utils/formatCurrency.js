@@ -10,13 +10,16 @@ export function formatMoney(minorAmount, currencyCode = DEFAULT_CURRENCY) {
   return `${meta.symbol} ${formatted}`;
 }
 
+export const TRANSIT_TIME_ZONE = 'Africa/Addis_Ababa';
+
 export function formatUtcDateTime(value) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '-';
   return new Intl.DateTimeFormat('en-US', {
     dateStyle: 'medium',
-    timeStyle: 'short'
+    timeStyle: 'short',
+    timeZone: TRANSIT_TIME_ZONE
   }).format(date);
 }
 
@@ -26,7 +29,8 @@ export function formatTimeOnly(value) {
   if (Number.isNaN(date.getTime())) return '--:--';
   return new Intl.DateTimeFormat('en-US', {
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
+    timeZone: TRANSIT_TIME_ZONE
   }).format(date);
 }
 
@@ -38,8 +42,25 @@ export function formatDateShort(value) {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
-    year: 'numeric'
+    year: 'numeric',
+    timeZone: TRANSIT_TIME_ZONE
   }).format(date);
+}
+
+export function formatAddisDateKey(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: TRANSIT_TIME_ZONE
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  return year && month && day ? `${year}-${month}-${day}` : '';
 }
 
 export function makeIdempotencyKey(prefix = 'idem') {

@@ -6,7 +6,8 @@ import {
   BusOperator,
   Route,
   Station,
-  User
+  User,
+  Payment
 } from '../models/index.js';
 
 export class BusPassRepository extends BaseRepository {
@@ -65,6 +66,14 @@ export class BusPassRepository extends BaseRepository {
           separate: true,
           order: [['usedAt', 'DESC']],
           limit: 20
+        },
+        {
+          model: Payment,
+          as: 'payments',
+          separate: true,
+          attributes: ['id', 'paymentReference', 'provider', 'amountMinor', 'currency', 'status', 'paidAt', 'createdAt', 'metadata'],
+          order: [['createdAt', 'DESC']],
+          limit: 5
         }
       ],
       transaction
@@ -97,6 +106,14 @@ export class BusPassRepository extends BaseRepository {
       include: [
         { model: PassUsage, as: 'usages', separate: true, attributes: ['id', 'busPassId', 'usedAt', 'ridesDeducted'],
           order: [['usedAt', 'DESC']], limit: 20 },
+        {
+          model: Payment,
+          as: 'payments',
+          separate: true,
+          attributes: ['id', 'paymentReference', 'provider', 'amountMinor', 'currency', 'status', 'paidAt', 'createdAt', 'metadata'],
+          order: [['createdAt', 'DESC']],
+          limit: 5
+        },
         {
           model: BusPassPlan,
           as: 'plan',

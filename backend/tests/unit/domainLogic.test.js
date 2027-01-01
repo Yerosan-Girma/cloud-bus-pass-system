@@ -1,6 +1,17 @@
 import { jest } from '@jest/globals';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PricingService } from '../../src/services/pricing/pricing.service.js';
+import { TripService } from '../../src/services/trip/trip.service.js';
+import { handler as notificationHandler } from '../../../lambdas/notification-worker/index.js';
+import { handler as eventProcessorHandler } from '../../../lambdas/event-processor/index.js';
+import { handler as expirationHandler } from '../../../lambdas/booking-expiration/index.js';
+import { handler as receiptHandler } from '../../../lambdas/receipt-generator/index.js';
+
+const UNIT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ENV_FILE_URL = new URL('../../src/config/environment.js', import.meta.url).href;
 import {
   canTransitionBooking,
   assertValidBookingTransition
@@ -111,5 +122,71 @@ describe('Phase 2H Unit Tests: Pricing, State Machine, QR Security, Payment & Cu
 
     expect(provider.verifyWebhookSignature({ rawBody, payload, signature: sig })).toBe(true);
     expect(provider.verifyWebhookSignature({ rawBody, payload, signature: 'tampered' })).toBe(false);
+  });
+
+  test('TripService rejects identical origin and destination cities cleanly', async () => {
+    const tripSvc = new TripService({ trips: { searchPublic: jest.fn() } });
+    await expect(
+      tripSvc.searchTrips({ origin: 'Addis Ababa', destination: ' addis ababa ' })
+    ).rejects.toThrow(/Departure and destination locations must differ/i);
+  });
+
+  test('Production configuration guardrails block mock payments, LocalStack endpoints, and dev test keys', () => {
+    const baseProdEnv = {
+      ...process.env,
+      NODE_ENV: 'production',
+      JWT_ACCESS_SECRET: 'prod-access-secret-at-least-32-characters-long-1',
+      JWT_REFRESH_SECRET: 'prod-refresh-secret-at-least-32-characters-long-1',
+      QR_SIGNING_SECRET: 'prod-qr-signing-secret-at-least-32-characters-1',
+      DATABASE_URL: 'postgresql://appuser:StrongProdPass99@rds.example.com:5432/ticket',
+      CHAPA_SECRET_KEY: 'CHASECK_TEST-valid-placeholder',
+      CHAPA_WEBHOOK_SECRET: 'whsec_prod_secret_at_least_32_characters_long',
+      AWS_ACCESS_KEY_ID: 'AKIAEXAMPLENOTDEV',
+      AWS_SECRET_ACCESS_KEY: 'prodSecretAccessKeyValue12345',
+      AWS_ENDPOINT_URL: ''
+    };
+
+    const mockPayRun = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', `import(${JSON.stringify(ENV_FILE_URL)}).catch(e => { console.error(e.message); process.exit(1); });`],
+      { env: { ...baseProdEnv, PAYMENT_PROVIDER: 'mock' }, encoding: 'utf8', cwd: path.resolve(UNIT_DIR, '../..') }
+    );
+    expect(mockPayRun.status).toBe(1);
+    expect(mockPayRun.stderr).toContain('PAYMENT_PROVIDER=mock is forbidden in production');
+
+    const localStackRun = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', `import(${JSON.stringify(ENV_FILE_URL)}).catch(e => { console.error(e.message); process.exit(1); });`],
+      {
+        env: { ...baseProdEnv, PAYMENT_PROVIDER: 'chapa', AWS_ENDPOINT_URL: 'http://localhost:4566' },
+        encoding: 'utf8',
+        cwd: path.resolve(UNIT_DIR, '../..')
+      }
+    );
+    expect(localStackRun.status).toBe(1);
+    expect(localStackRun.stderr).toContain('LocalStack AWS_ENDPOINT_URL is forbidden in production');
+  });
+
+  test('Lambda handlers handle API Gateway events, malformed SNS messages, receipt & expiration safely', async () => {
+    const apiRes = await eventProcessorHandler({ httpMethod: 'GET', path: '/health' });
+    expect(apiRes.statusCode).toBe(200);
+    expect(JSON.parse(apiRes.body).status).toBe('ok');
+
+    const badSnsRes = await notificationHandler({
+      Records: [{ messageId: 'm1', body: JSON.stringify({ Message: 'non-json-sns-ping' }) }]
+    });
+    expect(badSnsRes.statusCode).toBe(200);
+
+    const expRes = await expirationHandler(
+      { source: 'aws.events' },
+      { expireReservationsFn: async () => ({ expiredCount: 2, updatedTrips: 1 }) }
+    );
+    expect(JSON.parse(expRes.body).summary).toEqual({ expiredCount: 2, updatedTrips: 1 });
+
+    const recRes = await receiptHandler(
+      { Records: [{ body: JSON.stringify({ payload: { paymentId: 'pay_1' } }) }] },
+      { generateReceiptFn: async (id) => ({ receiptS3Key: `receipts/u/${id}.pdf` }) }
+    );
+    expect(JSON.parse(recRes.body).processed[0].receiptS3Key).toBe('receipts/u/pay_1.pdf');
   });
 });

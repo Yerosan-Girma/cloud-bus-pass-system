@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { APP_ROUTES } from '../../constants/index.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { useToast } from '../../context/ToastContext.jsx';
 import { passService } from '../../services/apiServices.js';
 import { PublicLayout } from '../../components/layout/PublicLayout.jsx';
 import { Breadcrumbs } from '../../components/common/Breadcrumbs.jsx';
@@ -21,7 +20,7 @@ import { Card } from '../../components/common/Card.jsx';
 import { FaqAccordion } from '../../components/common/RadixPrimitives.jsx';
 import { EmptyState, ErrorAlert, SkeletonBlock } from '../../components/common/UiFeedback.jsx';
 import { StaggerCard } from '../../components/feedback/MotionPrimitives.jsx';
-import { formatMoney, makeIdempotencyKey } from '../../utils/formatCurrency.js';
+import { formatMoney } from '../../utils/formatCurrency.js';
 
 const PLAN_TABS = [
   { value: '', label: 'All Plans' },
@@ -55,9 +54,7 @@ const PASS_FAQS = [
 
 export function PassPlansPage() {
   const [selectedType, setSelectedType] = useState('');
-  const [buyingPlanId, setBuyingPlanId] = useState(null);
   const { isAuthenticated } = useAuth();
-  const toast = useToast();
   const navigate = useNavigate();
 
   const { data: plans = [], isLoading, isError, error, refetch } = useQuery({
@@ -80,31 +77,13 @@ export function PassPlansPage() {
     return best;
   }, [plans]);
 
-  async function handlePurchase(planId) {
+  function handlePurchase(planId) {
+    const checkoutTarget = `${APP_ROUTES.PASS_CHECKOUT}?planId=${encodeURIComponent(planId)}`;
     if (!isAuthenticated) {
-      navigate(`${APP_ROUTES.LOGIN}?next=${encodeURIComponent(APP_ROUTES.PASSES)}`);
+      navigate(`${APP_ROUTES.LOGIN}?next=${encodeURIComponent(checkoutTarget)}`);
       return;
     }
-    setBuyingPlanId(planId);
-    try {
-      const res = await passService.purchasePass({
-        planId,
-        idempotencyKey: makeIdempotencyKey('pass'),
-      });
-      if (res.payment?.status !== 'SUCCEEDED') {
-        const url = res.payment?.metadata?.checkoutUrl;
-        if (res.payment?.provider === 'chapa' && url && new URL(url).protocol === 'https:') {
-          window.location.assign(url);
-        } else toast.error('Payment is not confirmed. Check your payments before retrying.');
-        return;
-      }
-      toast.success(`Pass ${res.busPass?.passReference} purchased!`);
-      navigate(APP_ROUTES.PASSENGER_PASSES);
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setBuyingPlanId(null);
-    }
+    navigate(checkoutTarget);
   }
 
   return (
@@ -260,10 +239,9 @@ export function PassPlansPage() {
                     <Button
                       className="w-full"
                       variant={isMonthlyOrUnlimited && !isBestValue ? 'amber' : 'primary'}
-                      loading={buyingPlanId === plan.id}
                       onClick={() => handlePurchase(plan.id)}
                     >
-                      {buyingPlanId === plan.id ? 'Processing Purchase...' : 'Purchase Pass'}
+                      Purchase Pass
                     </Button>
                     <Link
                       to={`/passes/${plan.id}`}

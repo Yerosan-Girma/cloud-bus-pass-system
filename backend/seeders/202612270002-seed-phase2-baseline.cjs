@@ -1,14 +1,21 @@
 'use strict';
 
+const path = require('node:path');
 const bcrypt = require('bcrypt');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
+
+function requireSeedEnv(key) {
+  const val = process.env[key];
+  if (!val || !String(val).trim()) {
+    throw new Error(`Missing required environment variable ${key}. Configure it in .env before running seeders.`);
+  }
+  return String(val).trim();
+}
 
 const IDS = {
   admin: '10000000-0000-4000-8000-000000000001',
-  operatorUser: '10000000-0000-4000-8000-000000000002',
-  inspectorUser: '10000000-0000-4000-8000-000000000003',
-  passengerUser: '10000000-0000-4000-8000-000000000004',
   operator: '20000000-0000-4000-8000-000000000001',
-  staff: '20000000-0000-4000-8000-000000000002',
   bus: '30000000-0000-4000-8000-000000000001',
   stationAddis: '40000000-0000-4000-8000-000000000001',
   stationAdama: '40000000-0000-4000-8000-000000000002',
@@ -24,54 +31,19 @@ const IDS = {
 module.exports = {
   async up(queryInterface) {
     const now = new Date();
-    const devPasswordHash = await bcrypt.hash('LocalPass123!', 10);
+    const adminEmail = requireSeedEnv('ADMIN_EMAIL').toLowerCase();
+    const adminHash = await bcrypt.hash(requireSeedEnv('ADMIN_PASSWORD'), 10);
 
     await queryInterface.bulkInsert(
       'users',
       [
         {
           id: IDS.admin,
-          email: 'admin@cloudbus.local',
+          email: adminEmail,
           phone: '+251911000001',
-          password_hash: devPasswordHash,
+          password_hash: adminHash,
           full_name: 'System Administrator',
           role: 'ADMIN',
-          status: 'ACTIVE',
-          email_verified_at: now,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id: IDS.operatorUser,
-          email: 'operator@cloudbus.local',
-          phone: '+251911000002',
-          password_hash: devPasswordHash,
-          full_name: 'Selam Express Manager',
-          role: 'OPERATOR',
-          status: 'ACTIVE',
-          email_verified_at: now,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id: IDS.inspectorUser,
-          email: 'inspector@cloudbus.local',
-          phone: '+251911000003',
-          password_hash: devPasswordHash,
-          full_name: 'Route Ticket Inspector',
-          role: 'INSPECTOR',
-          status: 'ACTIVE',
-          email_verified_at: now,
-          created_at: now,
-          updated_at: now
-        },
-        {
-          id: IDS.passengerUser,
-          email: 'passenger@cloudbus.local',
-          phone: '+251911000004',
-          password_hash: devPasswordHash,
-          full_name: 'Abebe Bikila',
-          role: 'PASSENGER',
           status: 'ACTIVE',
           email_verified_at: now,
           created_at: now,
@@ -86,29 +58,13 @@ module.exports = {
       [
         {
           id: IDS.operator,
-          owner_user_id: IDS.operatorUser,
+          owner_user_id: IDS.admin,
           name: 'Selam Express Transit',
           code: 'SELAM-EXP',
-          contact_email: 'dispatch@cloudbus.local',
-          contact_phone: '+251911000002',
+          contact_email: adminEmail,
+          contact_phone: '+251911000001',
           license_number: 'ET-TRN-2026-001',
           status: 'ACTIVE',
-          created_at: now,
-          updated_at: now
-        }
-      ],
-      { ignoreDuplicates: true }
-    );
-
-    await queryInterface.bulkInsert(
-      'operator_staff',
-      [
-        {
-          id: IDS.staff,
-          operator_id: IDS.operator,
-          user_id: IDS.inspectorUser,
-          staff_role: 'INSPECTOR',
-          is_active: true,
           created_at: now,
           updated_at: now
         }
@@ -255,7 +211,7 @@ module.exports = {
           final_fare_minor: 26500,
           currency: 'ETB',
           effective_from: now,
-          created_by: IDS.operatorUser,
+          created_by: IDS.admin,
           created_at: now,
           updated_at: now
         }
@@ -321,10 +277,9 @@ module.exports = {
     });
     await queryInterface.bulkDelete('bus_seats', { bus_id: IDS.bus });
     await queryInterface.bulkDelete('buses', { id: IDS.bus });
-    await queryInterface.bulkDelete('operator_staff', { id: IDS.staff });
     await queryInterface.bulkDelete('bus_operators', { id: IDS.operator });
     await queryInterface.bulkDelete('users', {
-      id: [IDS.admin, IDS.operatorUser, IDS.inspectorUser, IDS.passengerUser]
+      id: [IDS.admin]
     });
   }
 };

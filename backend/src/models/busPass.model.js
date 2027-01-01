@@ -1,7 +1,7 @@
 import { DataTypes } from 'sequelize';
 
 export function defineBusPassModel(sequelize) {
-  return sequelize.define(
+  const BusPass = sequelize.define(
     'BusPass',
     {
       id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
@@ -25,4 +25,14 @@ export function defineBusPassModel(sequelize) {
       underscored: true
     }
   );
+
+  // Never serialize server-side verification secrets outside signed QR payloads
+  BusPass.prototype.toJSON = function toJSON() {
+    const values = { ...this.get() };
+    delete values.qrTokenHash;
+    delete values.tokenId;
+    return values;
+  };
+
+  return BusPass;
 }

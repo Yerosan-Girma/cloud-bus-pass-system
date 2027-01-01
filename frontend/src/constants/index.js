@@ -10,6 +10,7 @@ export const APP_ROUTES = Object.freeze({
   PAYMENT_STATUS: '/payment/status',
   BOOKING_CONFIRMATION: '/bookings/:id/confirmation',
   PASSES: '/passes',
+  PASS_CHECKOUT: '/passes/checkout',
   PASS_DETAILS: '/passes/:id',
   ABOUT: '/about',
   CONTACT: '/contact',

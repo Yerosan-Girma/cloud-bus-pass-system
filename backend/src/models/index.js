@@ -114,6 +114,7 @@ BookingSeat.belongsTo(TripSeat, { foreignKey: 'tripSeatId', as: 'tripSeat' });
 
 Booking.hasMany(Payment, { foreignKey: 'bookingId', as: 'payments' });
 Payment.belongsTo(Booking, { foreignKey: 'bookingId', as: 'booking' });
+BusPass.hasMany(Payment, { foreignKey: 'busPassId', as: 'payments' });
 Payment.belongsTo(BusPass, { foreignKey: 'busPassId', as: 'busPass' });
 Payment.belongsTo(User, { foreignKey: 'userId', as: 'user' });
 
@@ -129,6 +130,7 @@ TicketValidation.belongsTo(User, { foreignKey: 'inspectorId', as: 'inspector' })
 
 Booking.hasMany(Refund, { foreignKey: 'bookingId', as: 'refunds' });
 Refund.belongsTo(Booking, { foreignKey: 'bookingId', as: 'booking' });
+Payment.hasMany(Refund, { foreignKey: 'paymentId', as: 'refunds' });
 Refund.belongsTo(Payment, { foreignKey: 'paymentId', as: 'payment' });
 Refund.belongsTo(User, { foreignKey: 'requestedBy', as: 'requester' });
 Refund.belongsTo(User, { foreignKey: 'reviewedBy', as: 'reviewer' });
