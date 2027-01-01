@@ -964,6 +964,7 @@ export function OperatorTripsPage() {
       inspectorUserId: t.inspectorUserId || '',
       departureTime: toDateTimeLocalInput(t.departureTime),
       arrivalTime: toDateTimeLocalInput(t.arrivalTime),
+      initialStatus: t.status,
       status: t.status || TRIP_STATUS.SCHEDULED
     });
   }
@@ -974,13 +975,18 @@ export function OperatorTripsPage() {
     setEditError('');
     setSavingEdit(true);
     try {
-      await operatorService.updateTrip(editingTrip.id, {
-        busId: editingTrip.busId,
-        ...(editingTrip.inspectorUserId ? { inspectorUserId: editingTrip.inspectorUserId } : {}),
-        departureTime: new Date(editingTrip.departureTime).toISOString(),
-        arrivalTime: new Date(editingTrip.arrivalTime).toISOString(),
-        status: editingTrip.status
-      });
+      const original = trips.find(t => t.id === editingTrip.id);
+      if (!original) throw new Error('Refresh the trip list before editing.');
+      const changes = { status: editingTrip.status };
+      if ((original.inspectorUserId || '') !== editingTrip.inspectorUserId) {
+        changes.inspectorUserId = editingTrip.inspectorUserId || null;
+      }
+      for (const field of ['departureTime', 'arrivalTime']) {
+        if (editingTrip[field] !== toDateTimeLocalInput(original[field])) {
+          changes[field] = new Date(editingTrip[field]).toISOString();
+        }
+      }
+      await operatorService.updateTrip(editingTrip.id, changes);
       toast.success('Trip updated successfully');
       setEditingTrip(null);
       await refreshAll();
@@ -1165,7 +1171,7 @@ export function OperatorTripsPage() {
             <FormField id="et-bus" label="Assigned Bus" required>
               <SelectInput
                 id="et-bus"
-                required
+                disabled
                 value={editingTrip.busId}
                 onChange={(e) => setEditingTrip((tr) => ({ ...tr, busId: e.target.value }))}
               >
@@ -1194,7 +1200,9 @@ export function OperatorTripsPage() {
                   onChange={(e) => setEditingTrip((tr) => ({ ...tr, status: e.target.value }))}
                 >
                   {Object.values(TRIP_STATUS)
-                    .filter((s) => s !== TRIP_STATUS.CANCELLED)
+                    .filter(s => s === editingTrip.initialStatus || ({
+                      SCHEDULED: ['BOARDING', 'DEPARTED'], BOARDING: ['DEPARTED'], DEPARTED: ['COMPLETED']
+                    })[editingTrip.initialStatus]?.includes(s))
                     .map((s) => (
                       <option key={s} value={s}>{s}</option>
                     ))}

@@ -1563,6 +1563,7 @@ export function AdminRefundsPage() {
                           Approve
                         </Button>
                         <Button
+                          disabled={r.status === 'APPROVED' || r.reason?.startsWith('Late payment succeeded')}
                           size="sm"
                           variant="danger"
                           onClick={() =>
