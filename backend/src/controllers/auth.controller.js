@@ -112,7 +112,7 @@ export const forgotPassword = asyncHandler(async (req, res) => {
   const result = await authService.forgotPassword(req.body, buildRequestContext(req));
   return new ApiResponse({
     statusCode: HTTP_STATUS.OK,
-    message: 'If an account exists for that email, password reset instructions have been queued',
+    message: 'If the account exists and email is enabled, check your inbox for a reset link',
     data: result
   }).send(res);
 });

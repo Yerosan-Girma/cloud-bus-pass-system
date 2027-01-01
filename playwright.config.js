@@ -12,6 +12,7 @@ export default defineConfig({
   timeout: 45000,
   use: {
     baseURL: process.env.FRONTEND_URL || 'http://localhost:5173',
+    ...(process.env.PW_EXECUTABLE ? { launchOptions: { executablePath: process.env.PW_EXECUTABLE } } : {}),
     trace: 'on-first-retry',
     ...(localChannel ? { channel: localChannel } : {})
   }

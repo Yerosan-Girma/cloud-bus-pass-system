@@ -125,7 +125,7 @@ test.describe('BusGo Cloud Comprehensive UI & Responsive Verification', () => {
     await page.goto('/operator/fares');
     await expect(page.getByRole('heading', { name: /Fare Management/i })).toBeVisible();
     await page.goto('/operator/manifests');
-    await expect(page.getByRole('heading', { name: /Bookings & Passenger Manifests/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Passenger Manifests/i })).toBeVisible();
     await page.goto('/operator/reports');
     await expect(page.getByRole('heading', { name: /Revenue Reports/i })).toBeVisible();
     await expect(page.getByText(/Daily Confirmed Revenue/i)).toBeVisible();

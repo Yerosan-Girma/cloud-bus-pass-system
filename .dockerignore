@@ -1,0 +1,12 @@
+.git
+**/.env*
+**/node_modules
+**/dist
+**/.build
+**/*.log
+**/coverage
+**/*.pem
+**/*.key
+**/test-results
+**/localstack_data
+**/postgres_data

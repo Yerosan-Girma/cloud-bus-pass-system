@@ -84,7 +84,7 @@ export function PassengerOverviewPage() {
   const bookingsQ = useQuery({ queryKey: ['my-bookings'], queryFn: () => bookingService.listMyBookings({ limit: 50 }) });
   const ticketsQ = useQuery({ queryKey: ['my-tickets'], queryFn: () => ticketService.listMyTickets({ limit: 50 }) });
   const passesQ = useQuery({ queryKey: ['my-passes'], queryFn: () => passService.listMyPasses() });
-  const notifsQ = useQuery({ queryKey: ['my-notifications'], queryFn: () => notificationService.listMine() });
+  const notifsQ = useQuery({ queryKey: ['my-notifications'], refetchInterval: 30000, queryFn: () => notificationService.listMine() });
 
   const bookings = useMemo(() => bookingsQ.data?.data || [], [bookingsQ.data]);
   const tickets = useMemo(() => ticketsQ.data?.data || [], [ticketsQ.data]);
@@ -461,7 +461,10 @@ export function PassengerOverviewPage() {
   );
 }
 
+import { ExchangeDialog } from './ExchangeDialog.jsx';
+
 export function PassengerBookingsPage() {
+  const [exchange, setExchange] = useState(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
@@ -484,8 +487,9 @@ export function PassengerBookingsPage() {
 
   const filtered = useMemo(() => {
     return bookings.filter((b) => {
-      if (statusFilter === 'UPCOMING' && !['CONFIRMED', 'PENDING_PAYMENT'].includes(b.status)) return false;
-      if (statusFilter === 'COMPLETED' && !['EXPIRED', 'CONFIRMED'].includes(b.status)) return false;
+      if (statusFilter === 'UPCOMING' && (!['CONFIRMED', 'PENDING_PAYMENT'].includes(b.status) ||
+          new Date(b.trip?.departureTime) <= new Date() || (b.status === 'PENDING_PAYMENT' && new Date(b.expiresAt) <= new Date()))) return false;
+      if (statusFilter === 'COMPLETED' && !(b.status === 'CONFIRMED' && new Date(b.trip?.arrivalTime) <= new Date())) return false;
       if (statusFilter === 'CANCELLED' && !['CANCELLED', 'REFUND_PENDING', 'REFUNDED'].includes(b.status)) return false;
       if (statusFilter === 'EXPIRED' && b.status !== 'EXPIRED') return false;
       if (dateFilter) {
@@ -635,6 +639,8 @@ export function PassengerBookingsPage() {
                       Complete Payment
                     </Button>
                   )}
+                  {b.status === 'CONFIRMED' && b.trip?.status === 'SCHEDULED' && new Date(b.trip.departureTime) > new Date() &&
+                    <Button size="sm" variant="outline" onClick={() => setExchange(b)}>Change seats or departure</Button>}
                   {b.tickets?.[0] && b.status === 'CONFIRMED' && (
                     <Link to={`/passenger/tickets/${b.tickets[0].id}`}>
                       <Button size="sm">View Ticket</Button>
@@ -667,6 +673,11 @@ export function PassengerBookingsPage() {
         </div>
       </div>
 
+      {exchange && <ExchangeDialog booking={exchange} close={() => setExchange(null)} onSaved={() => {
+        setExchange(null);
+        invalidateAll();
+        toast.success('Reservation updated. Use your new tickets.');
+      }}/>}
       {/* Booking Details Modal */}
       <ModalDialog
         open={Boolean(detailBooking)}
@@ -969,10 +980,16 @@ export function PassengerPassesPage() {
   async function handleRenew(passId) {
     setBusyId(passId);
     try {
-      await passService.renewPass(passId, {
+      const res = await passService.renewPass(passId, {
         idempotencyKey: makeIdempotencyKey('renew'),
-        simulateOutcome: 'SUCCEEDED'
       });
+      if (res.payment?.status !== 'SUCCEEDED') {
+        const url = res.payment?.metadata?.checkoutUrl;
+        if (res.payment?.provider === 'chapa' && url && new URL(url).protocol === 'https:') {
+          window.location.assign(url);
+        } else toast.error('Payment is not confirmed. Check your payments before retrying.');
+        return;
+      }
       toast.success('Bus pass renewed!');
       await invalidateAll();
     } catch (err) {
@@ -1032,13 +1049,21 @@ export function PassengerPassesPage() {
 
         <div className="space-y-4">
           {filtered.map((p) => (
+            <div key={p.id} className="space-y-2">
+            {p.status === 'ACTIVE' && p.expiresAt && new Date(p.expiresAt) - Date.now() <= 3 * 86400000 &&
+              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Renew soon. Your pass expires {formatUtcDateTime(p.expiresAt)}.</p>}
             <DigitalPassCard
-              key={p.id}
               busPass={p}
               busy={busyId === p.id}
               onActivate={handleActivate}
               onRenew={handleRenew}
             />
+            <details className="rounded-xl border bg-white p-4 text-sm">
+              <summary className="cursor-pointer font-semibold">Ride history · latest 20</summary>
+              {!p.usages?.length && <p className="mt-2">No rides recorded.</p>}
+              {p.usages?.map(ride => <p key={ride.id} className="mt-2">{formatUtcDateTime(ride.usedAt)} · {ride.ridesDeducted} ride</p>)}
+            </details>
+            </div>
           ))}
         </div>
       </div>
@@ -1238,7 +1263,7 @@ export function PassengerRefundsPage() {
 export function PassengerNotificationsPage() {
   const [filter, setFilter] = useState('ALL');
   const { invalidateAll } = usePassengerActions();
-  const notifsQ = useQuery({ queryKey: ['my-notifications'], queryFn: () => notificationService.listMine({ limit: 50 }) });
+  const notifsQ = useQuery({ queryKey: ['my-notifications'], refetchInterval: 30000, queryFn: () => notificationService.listMine({ limit: 50 }) });
 
   const notifications = notifsQ.data?.data || [];
   const unreadCount = notifsQ.data?.meta?.unreadCount || 0;
@@ -1354,6 +1379,21 @@ export function PassengerProfilePage() {
     .join('')
     .toUpperCase();
 
+  const [code, setCode] = useState('');
+  const [sending, setSending] = useState(false);
+  async function verifyEmail(confirm) {
+    setSending(true);
+    try {
+      await authService.verifyEmail(confirm ? code.trim() : null);
+      if (confirm) setUser(await authService.getMe());
+      toast.success(confirm ? 'Email verified' : 'Check your email for a code valid for 15 minutes');
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function saveProfile(e) {
     e.preventDefault();
     setSavingProfile(true);
@@ -1409,8 +1449,15 @@ export function PassengerProfilePage() {
                 </div>
               </div>
 
+              {!user?.emailVerifiedAt && (
+                <div className="space-y-2 rounded-xl bg-slate-50 p-3">
+                  <Button type="button" variant="outline" disabled={sending} onClick={() => verifyEmail(false)}>Send verification code</Button>
+                  <TextInput aria-label="Email verification code" placeholder="16-character code" value={code} maxLength={16} onChange={e => setCode(e.target.value)} />
+                  <Button type="button" disabled={sending || code.trim().length !== 16} onClick={() => verifyEmail(true)}>Verify email</Button>
+                </div>
+              )}
               <form onSubmit={saveProfile} className="space-y-4">
-                <FormField id="prof-email" label="Email Address (Verified)" hint="Contact support to change account email.">
+                <FormField id="prof-email" label={user?.emailVerifiedAt ? 'Email Address (Verified)' : 'Email Address (Unverified)'} hint="Contact support to change account email.">
                   <TextInput id="prof-email" disabled value={user?.email || ''} />
                 </FormField>
                 <FormField id="prof-name" label="Full Name" required>

@@ -2,6 +2,7 @@ import { Op } from 'sequelize';
 import {
   sequelize,
   Booking,
+  Notification,
   BookingSeat,
   TripSeat,
   User,
@@ -296,17 +297,36 @@ export class OperatorService {
     if (updates.status !== undefined) allowed.status = updates.status;
     if (updates.imageS3Key !== undefined) allowed.imageS3Key = updates.imageS3Key;
 
-    await bus.update(allowed);
-    await this.auditLogs.record({
-      actorUserId: actorContext.userId,
-      actorRole: actorContext.role,
-      action: 'BUS_UPDATED',
-      entityType: 'Bus',
-      entityId: bus.id,
-      afterState: allowed,
-      correlationId: actorContext.correlationId
+    await sequelize.transaction(async transaction => {
+      await bus.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if (allowed.status && allowed.status !== BUS_STATUS.ACTIVE) {
+        await this.ensureBusIdle(busId, transaction);
+      }
+      await bus.update(allowed, { transaction });
+      await this.auditLogs.record({
+        actorUserId: actorContext.userId,
+        actorRole: actorContext.role,
+        action: 'BUS_UPDATED',
+        entityType: 'Bus',
+        entityId: bus.id,
+        afterState: allowed,
+        correlationId: actorContext.correlationId
+      }, { transaction });
     });
     return this.buses.findByIdWithSeats(bus.id);
+  }
+
+  async ensureBusIdle(busId, transaction) {
+    const active = await this.trips.model.count({
+      where: {
+        busId,
+        status: [TRIP_STATUS.SCHEDULED, TRIP_STATUS.BOARDING, TRIP_STATUS.DEPARTED]
+      },
+      transaction
+    });
+    if (active) throw new ApiError(409, 'Finish or cancel active trips before changing the bus', {
+      code: 'BUS_HAS_ACTIVE_TRIPS'
+    });
   }
 
   async configureBusSeats(user, busId, seatsPayload, actorContext) {
@@ -314,21 +334,9 @@ export class OperatorService {
     if (!bus) throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Bus not found', { code: 'BUS_NOT_FOUND' });
     await this.assertOperatorAccess(user, bus.operatorId);
 
-    const upcomingTrips = await this.trips.model.count({
-      where: {
-        busId,
-        status: { [Op.in]: [TRIP_STATUS.SCHEDULED, TRIP_STATUS.BOARDING] }
-      }
-    });
-    if (upcomingTrips > 0) {
-      throw new ApiError(
-        HTTP_STATUS.CONFLICT,
-        'Cannot reconfigure seat layout while bus has scheduled or boarding trips',
-        { code: 'BUS_HAS_ACTIVE_TRIPS' }
-      );
-    }
-
     return sequelize.transaction(async (transaction) => {
+      await bus.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      await this.ensureBusIdle(busId, transaction);
       const seats = await this.buses.replaceSeats(bus.id, seatsPayload, { transaction });
       await this.auditLogs.record(
         {
@@ -453,7 +461,7 @@ export class OperatorService {
 
     if (payload.inspectorUserId) {
       const inspector = await User.findByPk(payload.inspectorUserId);
-      if (!inspector || inspector.role !== USER_ROLES.INSPECTOR) {
+      if (!inspector || inspector.role !== USER_ROLES.INSPECTOR || inspector.status !== 'ACTIVE') {
         throw new ApiError(HTTP_STATUS.BAD_REQUEST, 'Assigned inspector must have INSPECTOR role', {
           code: 'INVALID_INSPECTOR'
         });
@@ -462,17 +470,22 @@ export class OperatorService {
 
     const createdTripId = await sequelize.transaction(async (transaction) => {
       const overlap = await this.trips.findOverlappingTrip(
-        { busId: bus.id, departureTime: departure, arrivalTime: arrival },
+        { busId: bus.id, inspectorUserId: payload.inspectorUserId, departureTime: departure, arrivalTime: arrival },
         { transaction }
       );
       if (overlap) {
         throw new ApiError(
           HTTP_STATUS.CONFLICT,
-          'Bus already has an overlapping scheduled trip in this time window',
+          'Bus or inspector already scheduled in this time window',
           { code: 'TRIP_SCHEDULE_OVERLAP' }
         );
       }
 
+      // Read status and layout again after acquiring the scheduling lock.
+      const currentBus = await this.buses.findByIdWithSeats(bus.id, { transaction });
+      if (currentBus.status !== BUS_STATUS.ACTIVE || !currentBus.seats.some(seat => seat.isActive)) {
+        throw new ApiError(409, 'The selected bus is no longer available');
+      }
       const trip = await this.trips.createWithSeats(
         {
           operatorId,
@@ -483,7 +496,7 @@ export class OperatorService {
           arrivalTime: arrival,
           status: TRIP_STATUS.SCHEDULED
         },
-        bus.seats,
+        currentBus.seats,
         { transaction }
       );
 
@@ -516,6 +529,18 @@ export class OperatorService {
     if (!trip) throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Trip not found', { code: 'TRIP_NOT_FOUND' });
     await this.assertOperatorAccess(user, trip.operatorId);
 
+    if (updates.status === TRIP_STATUS.CANCELLED) {
+      throw new ApiError(409, 'Use trip cancellation to notify passengers and process refunds');
+    }
+    if (updates.busId && updates.busId !== trip.busId) {
+      throw new ApiError(409, 'Create a new schedule when changing the bus and its seat layout');
+    }
+    if (updates.inspectorUserId) {
+      const inspector = await User.findByPk(updates.inspectorUserId);
+      if (inspector?.role !== USER_ROLES.INSPECTOR || inspector.status !== 'ACTIVE') {
+        throw new ApiError(400, 'Select an active inspector');
+      }
+    }
     const confirmedCount = await Booking.count({
       where: { tripId: trip.id, status: BOOKING_STATUS.CONFIRMED }
     });
@@ -542,10 +567,27 @@ export class OperatorService {
     }
 
     return sequelize.transaction(async (transaction) => {
-      if (updates.busId || updates.departureTime || updates.arrivalTime) {
+      const priorUpdate = trip.updatedAt.getTime();
+      await trip.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if (trip.updatedAt.getTime() !== priorUpdate || trip.status === TRIP_STATUS.CANCELLED) {
+        throw new ApiError(409, 'This schedule changed. Refresh before editing.');
+      }
+      const next = { SCHEDULED: ['BOARDING', 'DEPARTED'], BOARDING: ['DEPARTED'], DEPARTED: ['COMPLETED'] };
+      if (trip.status === TRIP_STATUS.COMPLETED ||
+          (updates.status && updates.status !== trip.status && !next[trip.status]?.includes(updates.status))) {
+        throw new ApiError(409, 'Invalid trip status change');
+      }
+      if (updates.status === TRIP_STATUS.DEPARTED && nextDeparture > new Date()) {
+        throw new ApiError(409, 'Wait until scheduled departure before marking this trip departed');
+      }
+      if ((updates.departureTime || updates.arrivalTime) && await Booking.count({
+        where: { tripId, status: [BOOKING_STATUS.PENDING_PAYMENT, BOOKING_STATUS.CONFIRMED] }, transaction
+      })) throw new ApiError(409, 'Cannot move a trip with active reservations');
+      if (updates.busId || updates.departureTime || updates.arrivalTime || updates.inspectorUserId) {
         const overlap = await this.trips.findOverlappingTrip(
           {
             busId: nextBusId,
+            inspectorUserId: updates.inspectorUserId === undefined ? trip.inspectorUserId : updates.inspectorUserId,
             departureTime: nextDeparture,
             arrivalTime: nextArrival,
             excludeTripId: trip.id
@@ -555,7 +597,7 @@ export class OperatorService {
         if (overlap) {
           throw new ApiError(
             HTTP_STATUS.CONFLICT,
-            'Updated schedule overlaps another trip on the same bus',
+            'Updated schedule overlaps an assigned bus or inspector',
             { code: 'TRIP_SCHEDULE_OVERLAP' }
           );
         }
@@ -603,8 +645,12 @@ export class OperatorService {
     }
 
     return sequelize.transaction(async (transaction) => {
+      await trip.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      if (![TRIP_STATUS.SCHEDULED, TRIP_STATUS.BOARDING].includes(trip.status)) {
+        throw new ApiError(409, 'Trip is no longer open for cancellation');
+      }
       await trip.update(
-        { status: TRIP_STATUS.CANCELLED, cancellationReason: reason },
+        { status: TRIP_STATUS.CANCELLED, cancellationReason: reason, availableSeats: 0 },
         { transaction }
       );
 
@@ -613,10 +659,19 @@ export class OperatorService {
           tripId: trip.id,
           status: { [Op.in]: [BOOKING_STATUS.PENDING_PAYMENT, BOOKING_STATUS.CONFIRMED] }
         },
-        transaction
+        transaction, lock: transaction.LOCK.UPDATE
       });
 
       for (const booking of affectedBookings) {
+        await Notification.create({
+          userId: booking.userId, eventType: 'TRIP_CANCELLED', title: 'Trip cancelled',
+          message: booking.bookingReference + ' was cancelled. ' + reason,
+          metadata: { tripId, bookingId: booking.id }
+        }, { transaction });
+        await this.outbox.enqueue({
+          aggregateType: 'Booking', aggregateId: booking.id, eventType: 'TRIP_CANCELLED',
+          payload: { userId: booking.userId, tripId, bookingId: booking.id }
+        }, { transaction });
         if (booking.status === BOOKING_STATUS.PENDING_PAYMENT) {
           await booking.update(
             { status: BOOKING_STATUS.CANCELLED, cancelledAt: new Date() },
@@ -627,6 +682,7 @@ export class OperatorService {
             { where: { bookingId: booking.id }, transaction }
           );
         } else if (booking.status === BOOKING_STATUS.CONFIRMED) {
+          await BookingSeat.update({ isActiveLock: false }, { where: { bookingId: booking.id }, transaction });
           await booking.update(
             { status: BOOKING_STATUS.REFUND_PENDING, cancelledAt: new Date() },
             { transaction }
@@ -645,10 +701,10 @@ export class OperatorService {
                 refundReference: generateId('rfd'),
                 bookingId: booking.id,
                 paymentId: succeededPayment.id,
-                requestedBy: actorContext.userId,
+                requestedBy: booking.userId,
                 amountMinor: booking.totalAmountMinor,
                 currency: booking.currency,
-                reason: `Trip cancelled: ${reason}`,
+                reason: `Trip cancelled: ${reason}`.slice(0, 500),
                 status: REFUND_STATUS.APPROVED
               },
               { transaction }
@@ -693,6 +749,21 @@ export class OperatorService {
     });
 
     return this.trips.findDetailsById(trip.id);
+  }
+
+  async getTripBookings(user, tripId) {
+    const trip = await this.trips.findByPk(tripId);
+    if (!trip) throw new ApiError(404, 'Trip not found');
+    await this.assertOperatorAccess(user, trip.operatorId);
+    return Booking.findAll({
+      where: { tripId },
+      attributes: ['id','bookingReference','passengerName','totalAmountMinor','currency','status','createdAt'],
+      include: [
+        { model: BookingSeat, as: 'bookingSeats', attributes: ['seatNumber','travelerName'] },
+        { model: Payment, as: 'payments', attributes: ['status','createdAt'] }
+      ],
+      order: [['createdAt', 'DESC']]
+    });
   }
 
   async getPassengerManifest(user, tripId) {

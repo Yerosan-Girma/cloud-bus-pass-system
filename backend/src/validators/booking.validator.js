@@ -4,6 +4,11 @@ export const createBookingSchema = {
   body: Joi.object({
     tripId: Joi.string().uuid().required(),
     seatIds: Joi.array().items(Joi.string().uuid()).min(1).max(10).required(),
+    travelers: Joi.array().items(Joi.object({
+      seatId: Joi.string().uuid().required(),
+      name: Joi.string().trim().min(2).max(150).required(),
+      phone: Joi.string().trim().min(7).max(32).required()
+    })).min(1).max(10).unique('seatId'),
     passengerName: Joi.string().trim().min(2).max(150).required(),
     passengerPhone: Joi.string().trim().min(7).max(32).required(),
     passengerEmail: Joi.string().email({ tlds: { allow: false } }).max(255).required(),

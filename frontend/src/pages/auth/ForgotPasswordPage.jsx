@@ -48,7 +48,7 @@ export function ForgotPasswordPage() {
               <div>
                 <p className="font-semibold">Reset Request Submitted</p>
                 <p className="mt-1 text-xs leading-relaxed">
-                  If an account is associated with that email address, password reset instructions have been queued.
+                  If your account exists and email is enabled, check your inbox for a reset link. Contact support if it does not arrive.
                 </p>
                 {submitted.resetTokenPreview && (
                   <p className="mt-2 rounded bg-white p-2 font-mono text-[11px] break-all border border-emerald-200">

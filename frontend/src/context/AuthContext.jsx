@@ -1,3 +1,5 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useLiveUpdates } from '../services/useLiveUpdates.js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   getStoredAccessToken,
@@ -21,6 +23,8 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => loadCachedUser());
   const [loadingSession, setLoadingSession] = useState(Boolean(getStoredAccessToken()));
 
+  const cache = useQueryClient();
+  useLiveUpdates(null, loadingSession ? null : user?.id);
   const refreshProfile = useCallback(async () => {
     const token = getStoredAccessToken();
     if (!token) {
@@ -70,10 +74,11 @@ export function AuthProvider({ children }) {
     } catch {
       // Clear local session regardless
     } finally {
+      cache.clear();
       setStoredSession(null, null);
       setUser(null);
     }
-  }, []);
+  }, [cache]);
 
   const value = useMemo(
     () => ({

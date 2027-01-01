@@ -1,3 +1,4 @@
+import { LanguageProvider } from './context/Language.jsx';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'motion/react';
@@ -22,7 +23,7 @@ export default function App() {
         <ToastProvider>
           <AuthProvider>
             <BrowserRouter>
-              <AppRoutes />
+              <LanguageProvider><AppRoutes /></LanguageProvider>
             </BrowserRouter>
           </AuthProvider>
         </ToastProvider>

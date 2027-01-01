@@ -211,6 +211,11 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
     expect(validScanRes.body.data.validationResult).toBe('VALID');
     expect(validScanRes.body.data.ticket.status).toBe('USED');
 
+    const cancelUsed = await request(app).post('/api/v1/bookings/' + bookingId + '/cancel')
+      .set('Authorization', 'Bearer ' + passengerToken).send({ reason: 'Changed my mind' });
+    expect(cancelUsed.status).toBe(409);
+    expect(cancelUsed.body.code).toBe('ALREADY_BOARDED');
+
     // Second scan of SAME valid QR token -> 409 ALREADY_USED
     const replayScanRes = await request(app)
       .post('/api/v1/tickets/validate')
@@ -256,6 +261,19 @@ describe('Phase 2H Integration Tests: Digital QR Tickets, Reissue, Bus Passes & 
     expect(vDup.status).toBe(200);
     expect(vDup.body.data.idempotentReplay).toBe(true);
     expect(Number(vDup.body.data.busPass.remainingRides)).toBe(initialRides - 1);
+
+    const renewalUrl = '/api/v1/passes/' + pass.id + '/renew';
+    const renewal = { idempotencyKey: crypto.randomUUID() };
+    const renew = token => request(app).post(renewalUrl).set('Authorization', 'Bearer ' + token).send(renewal);
+    const renewed = await renew(passengerToken).expect(200);
+    expect(renewed.body.data.payment.status).toBe('SUCCEEDED');
+    expect(Number(renewed.body.data.busPass.remainingRides)).toBe(initialRides * 2 - 1);
+    const replay = await renew(passengerToken).expect(200);
+    expect(replay.body.data.idempotentReplay).toBe(true);
+    await renew(operatorToken).expect(403);
+    await BusPass.update({ routeId: SEEDED_ROUTE_ADAMA }, { where: { id: pass.id } });
+    await request(app).post('/api/v1/passes/validate').set('Authorization', 'Bearer ' + inspectorToken)
+      .send({ passReference: pass.passReference, idempotencyKey: crypto.randomUUID() }).expect(400);
 
     // Direct S3, SQS, SNS LocalStack verification
     const s3Check = await s3Service.headBucket();

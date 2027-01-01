@@ -21,9 +21,14 @@ export class TripRepository extends BaseRepository {
     super(Trip);
   }
 
-  async findOverlappingTrip({ busId, departureTime, arrivalTime, excludeTripId = null }, { transaction = null } = {}) {
+  async findOverlappingTrip({ busId, inspectorUserId, departureTime, arrivalTime, excludeTripId = null }, { transaction = null } = {}) {
+    // Serialize scheduling across concurrent creates/updates even before a trip exists.
+    if (transaction) {
+      await Bus.findByPk(busId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (inspectorUserId) await User.findByPk(inspectorUserId, { transaction, lock: transaction.LOCK.UPDATE });
+    }
     const where = {
-      busId,
+      [Op.or]: inspectorUserId ? [{ busId }, { inspectorUserId }] : [{ busId }],
       status: { [Op.ne]: TRIP_STATUS.CANCELLED },
       departureTime: { [Op.lt]: new Date(arrivalTime) },
       arrivalTime: { [Op.gt]: new Date(departureTime) }
@@ -118,6 +123,8 @@ export class TripRepository extends BaseRepository {
   }
 
   async searchPublic({
+    layout, amenities, sortBy,
+    routeId = null,
     origin = null,
     destination = null,
     travelDate = null,
@@ -134,7 +141,8 @@ export class TripRepository extends BaseRepository {
       availableSeats: { [Op.gte]: Number(minSeats || 1) }
     };
 
-    if (operatorId) where.operatorId = operatorId;
+    if (routeId) where.routeId = routeId;
+
 
     if (travelDate) {
       const dayStart = new Date(`${travelDate}T00:00:00.000Z`);
@@ -147,7 +155,10 @@ export class TripRepository extends BaseRepository {
       } else if (departurePeriod === 'EVENING') {
         dayStart.setUTCHours(18, 0, 0, 0);
       }
-      where.departureTime = { [Op.between]: [dayStart, dayEnd] };
+      if (!Number.isFinite(dayStart.getTime()) || dayEnd < new Date()) {
+        return { items: [], meta: { total: 0, page, limit, totalPages: 1 } };
+      }
+      where.departureTime = { [Op.between]: [new Date(Math.max(Date.now(), dayStart.getTime())), dayEnd] };
     } else {
       where.departureTime = { [Op.gte]: new Date() };
     }
@@ -202,7 +213,18 @@ export class TripRepository extends BaseRepository {
       order: [['departureTime', 'ASC']]
     });
 
+    const operators = [...new Map(rows.filter(t => t.operator).map(t => [t.operator.id, {
+      id: t.operator.id, name: t.operator.name
+    }])).values()];
+    const requiredAmenities = amenities?.split(',') || [];
     const filtered = rows.filter((trip) => {
+      if (operatorId && trip.operatorId !== operatorId) return false;
+      if (layout && trip.bus?.seatLayoutType !== layout) return false;
+      if (!requiredAmenities.every(key => trip.bus?.amenities?.[key])) return false;
+      if (!travelDate && departurePeriod) {
+        const hour = trip.departureTime.getUTCHours();
+        if (departurePeriod !== (hour < 12 ? 'MORNING' : hour < 18 ? 'AFTERNOON' : 'EVENING')) return false;
+      }
       const fares = (trip.route?.fareRules || []).flatMap((r) => r.versions || []);
       if (fares.length === 0) return minPriceMinor == null && maxPriceMinor == null;
       const minTripFare = Math.min(...fares.map((v) => Number(v.finalFareMinor)));
@@ -211,13 +233,18 @@ export class TripRepository extends BaseRepository {
       return true;
     });
 
+    const fare = t => Math.min(...(t.route?.fareRules || []).flatMap(r =>
+      (r.versions || []).map(v => Number(v.finalFareMinor))));
+    if (sortBy === 'lowest_price') filtered.sort((a,b) => fare(a) - fare(b));
+    if (sortBy === 'shortest_duration') filtered.sort((a,b) =>
+      (a.arrivalTime - a.departureTime) - (b.arrivalTime - b.departureTime));
     const total = filtered.length;
     const offset = (page - 1) * limit;
     const paged = filtered.slice(offset, offset + limit);
 
     return {
       items: paged,
-      meta: { total, page, limit, totalPages: Math.ceil(total / limit) || 1 }
+      meta: { operators, total, page, limit, totalPages: Math.ceil(total / limit) || 1 }
     };
   }
 
@@ -273,7 +300,7 @@ export class TripRepository extends BaseRepository {
       },
       attributes: ['id', 'bookingReference', 'passengerName', 'passengerPhone', 'passengerEmail', 'seatCount', 'totalAmountMinor', 'currency', 'confirmedAt'],
       include: [
-        { model: BookingSeat, as: 'bookingSeats', attributes: ['seatNumber', 'unitFareMinor'] },
+        { model: BookingSeat, as: 'bookingSeats', attributes: ['seatNumber', 'unitFareMinor', 'travelerName', 'travelerPhone'] },
         { model: Ticket, as: 'tickets', attributes: ['id', 'ticketReference', 'seatNumber', 'status', 'usedAt'] }
       ],
       order: [['confirmedAt', 'ASC']]

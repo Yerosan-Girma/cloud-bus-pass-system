@@ -70,8 +70,14 @@ export function PassDetailsPage() {
       const res = await passService.purchasePass({
         planId: plan.id,
         idempotencyKey: makeIdempotencyKey('pass'),
-        simulateOutcome: 'SUCCEEDED'
       });
+      if (res.payment?.status !== 'SUCCEEDED') {
+        const url = res.payment?.metadata?.checkoutUrl;
+        if (res.payment?.provider === 'chapa' && url && new URL(url).protocol === 'https:') {
+          window.location.assign(url);
+        } else toast.error('Payment is not confirmed. Check your payments before retrying.');
+        return;
+      }
       toast.success(`Bus pass ${res.busPass?.passReference} issued!`);
       navigate(APP_ROUTES.PASSENGER_PASSES);
     } catch (err) {

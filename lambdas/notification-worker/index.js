@@ -5,11 +5,17 @@ export const handler = async (event, context = {}) => {
   for (let idx = 0; idx < records.length; idx += 1) {
     const record = records[idx];
     const parsed = typeof record?.body === 'string' ? safeParse(record.body) : record;
-    if (typeof context.dispatchNotificationFn === 'function' && parsed?.payload?.userId) {
-      await context.dispatchNotificationFn({
-        userId: parsed.payload.userId,
-        eventType: parsed.eventType || 'NOTIFICATION',
-        payload: parsed.payload
+    const message = parsed?.Message || record?.Sns?.Message;
+    const envelope = message ? JSON.parse(message) : parsed;
+    if (envelope?.payload?.userId) {
+      const dispatch = context.dispatchNotificationFn || (async (input) => {
+        const { notificationService } = await import('../../backend/src/services/notification/notification.service.js');
+        return notificationService.dispatchPendingForUserEvent(input);
+      });
+      await dispatch({
+        userId: envelope.payload.userId,
+        eventType: envelope.eventType || 'NOTIFICATION',
+        payload: envelope.payload
       });
     }
     dispatched.push({

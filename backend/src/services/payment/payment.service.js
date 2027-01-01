@@ -56,11 +56,14 @@ export class PaymentService {
     this.provider = provider;
   }
 
-  async initiatePayment(user, payload, actorContext = {}) {
+  async initiatePayment(user, payload, actorContext = {}, { renewal = false } = {}) {
     const existingByIdempotency = await this.payments.findByIdempotencyKey(payload.idempotencyKey);
     if (existingByIdempotency) {
-      if (existingByIdempotency.userId !== user.id && user.role !== USER_ROLES.ADMIN) {
-        throw new ApiError(HTTP_STATUS.CONFLICT, 'Idempotency key belongs to another user', {
+      if (existingByIdempotency.userId !== user.id ||
+          (existingByIdempotency.bookingId ?? null) !== (payload.bookingId ?? null) ||
+          (existingByIdempotency.busPassId ?? null) !== (payload.busPassId ?? null) ||
+          Boolean(existingByIdempotency.metadata?.renewal) !== renewal) {
+        throw new ApiError(HTTP_STATUS.CONFLICT, 'Payment key was used for a different request', {
           code: 'IDEMPOTENCY_CONFLICT'
         });
       }
@@ -115,9 +118,7 @@ export class PaymentService {
           });
           await Trip.update({ availableSeats }, { where: { id: booking.tripId }, transaction });
 
-          throw new ApiError(HTTP_STATUS.CONFLICT, 'Booking reservation hold has expired', {
-            code: 'RESERVATION_EXPIRED'
-          });
+          return null; // commit the seat release before reporting the conflict
         }
 
         const alreadySucceeded = await Payment.findOne({
@@ -147,6 +148,9 @@ export class PaymentService {
           throw new ApiError(HTTP_STATUS.FORBIDDEN, 'Access denied to this bus pass', {
             code: 'PASS_ACCESS_FORBIDDEN'
           });
+        }
+        if (busPass.status === PASS_STATUS.REVOKED || (!renewal && busPass.status !== PASS_STATUS.INACTIVE)) {
+          throw new ApiError(409, 'Pass cannot be paid in this state', { code: 'INVALID_PASS_STATE' });
         }
         const plan = await BusPassPlan.findByPk(busPass.planId, { transaction });
         if (!plan || !plan.isActive) {
@@ -181,6 +185,7 @@ export class PaymentService {
           status: initResult.status || PAYMENT_STATUS.INITIATED,
           idempotencyKey: payload.idempotencyKey,
           metadata: {
+            renewal,
             checkoutUrl: initResult.checkoutUrl,
             simulatedOutcome: payload.simulateOutcome || 'PENDING',
             processedWebhookEvents: []
@@ -213,6 +218,10 @@ export class PaymentService {
 
       return created;
     });
+
+    if (!payment) {
+      throw new ApiError(409, 'Booking reservation hold has expired', { code: 'RESERVATION_EXPIRED' });
+    }
 
     // If caller explicitly requests immediate simulated outcome in mock mode during dev/tests
     if (
@@ -287,6 +296,15 @@ export class PaymentService {
       });
     }
 
+    if (this.provider instanceof ChapaPaymentProvider) {
+      const ref = payload.tx_ref;
+      if (typeof ref !== 'string' || !ref || !(await this.payments.findByReference(ref))) {
+        throw new ApiError(404, 'Unknown payment reference');
+      }
+      const verified = await this.provider.verifyPayment({ providerTransactionRef: ref });
+      payload = { ...verified, paymentReference: ref };
+    }
+
     const incomingStatus = String(payload?.status || '').toUpperCase();
     const webhookEventId = payload?.eventId || null;
 
@@ -308,6 +326,7 @@ export class PaymentService {
         throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Referenced payment not found', { code: 'PAYMENT_NOT_FOUND' });
       }
 
+      if (payment.provider !== env.paymentProvider) throw new ApiError(409, 'Payment provider mismatch');
       const processedEvents = Array.isArray(payment.metadata?.processedWebhookEvents)
         ? payment.metadata.processedWebhookEvents
         : [];
@@ -315,8 +334,8 @@ export class PaymentService {
       // Idempotent guard for duplicate webhook event IDs or already-succeeded payments
       if (
         (webhookEventId && processedEvents.includes(webhookEventId)) ||
-        (payment.status === PAYMENT_STATUS.SUCCEEDED && incomingStatus === PAYMENT_STATUS.SUCCEEDED) ||
-        (payment.status === PAYMENT_STATUS.REFUNDED && incomingStatus === PAYMENT_STATUS.SUCCEEDED)
+        [PAYMENT_STATUS.SUCCEEDED, PAYMENT_STATUS.REFUNDED].includes(payment.status) ||
+        (payment.status === PAYMENT_STATUS.FAILED && incomingStatus === PAYMENT_STATUS.PENDING)
       ) {
         await this.auditLogs.record(
           {
@@ -606,7 +625,7 @@ export class PaymentService {
               tripId: booking.tripId,
               userId: booking.userId,
               seatNumber: seat.seatNumber,
-              passengerName: booking.passengerName,
+              passengerName: seat.travelerName || booking.passengerName,
               tokenId,
               qrTokenHash,
               status: TICKET_STATUS.PENDING_GENERATION,
@@ -777,7 +796,7 @@ export class PaymentService {
     if (!payment) {
       throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Payment not found', { code: 'PAYMENT_NOT_FOUND' });
     }
-    if (user.role === USER_ROLES.PASSENGER && payment.userId !== user.id) {
+    if (user.role !== USER_ROLES.ADMIN && payment.userId !== user.id) {
       throw new ApiError(HTTP_STATUS.FORBIDDEN, 'Access denied to this payment', {
         code: 'PAYMENT_ACCESS_FORBIDDEN'
       });
@@ -815,6 +834,9 @@ export class PaymentService {
         lock: transaction.LOCK.UPDATE,
         transaction
       });
+      if (await Ticket.count({ where: { bookingId: booking.id, status: TICKET_STATUS.USED }, transaction })) {
+        throw new ApiError(409, 'This booking has already been used for boarding', { code: 'ALREADY_BOARDED' });
+      }
       if (user.role !== USER_ROLES.ADMIN && trip && new Date(trip.departureTime).getTime() <= Date.now()) {
         throw new ApiError(HTTP_STATUS.CONFLICT, 'Cannot request standard refund after trip departure', {
           code: 'TRIP_ALREADY_DEPARTED'
@@ -856,7 +878,7 @@ export class PaymentService {
           refundReference: generateId('rfd'),
           bookingId: booking.id,
           paymentId: payment.id,
-          requestedBy: user.id,
+          requestedBy: booking.userId,
           amountMinor: booking.totalAmountMinor,
           currency: booking.currency,
           reason,
@@ -903,6 +925,34 @@ export class PaymentService {
   }
 
   async adminProcessRefund(adminUser, refundId, { action, note = '' }, actorContext = {}) {
+    // Commit a single claim BEFORE contacting Chapa. Unknown network outcomes require reconciliation.
+    let verifiedRefund;
+    if (this.provider instanceof ChapaPaymentProvider && action !== 'REJECT') {
+      const current = await Refund.findByPk(refundId);
+      if (!current) throw new ApiError(404, 'Refund not found');
+      const original = await Payment.findByPk(current.paymentId);
+      if (original?.provider !== 'chapa' || original.status !== PAYMENT_STATUS.SUCCEEDED ||
+          original.bookingId !== current.bookingId || original.currency !== current.currency ||
+          Number(original.amountMinor) !== Number(current.amountMinor)) {
+        throw new ApiError(409, 'Review the original payment before refunding');
+      }
+      if (current.status === REFUND_STATUS.PROCESSING) {
+        if (!current.providerRefundRef) throw new ApiError(409, 'Reconcile this submission with Chapa before continuing');
+        verifiedRefund = await this.provider.verifyRefund(current.providerRefundRef);
+        if (verifiedRefund.status !== PAYMENT_STATUS.REFUNDED) return current;
+      } else {
+        const [claimed] = await Refund.update({ status: REFUND_STATUS.PROCESSING, reviewedBy: adminUser.id }, {
+          where: { id: refundId, status: [REFUND_STATUS.REQUESTED, REFUND_STATUS.APPROVED], providerRefundRef: null }
+        });
+        if (!claimed) throw new ApiError(409, 'Refund already claimed');
+        const result = await this.provider.refundPayment({
+          providerTransactionRef: original.providerTransactionRef,
+          amountMinor: Number(current.amountMinor), reason: current.reason
+        });
+        await Refund.update({ providerRefundRef: result.providerRefundRef }, { where: { id: refundId } });
+        return Refund.findByPk(refundId);
+      }
+    }
     return sequelize.transaction(async (transaction) => {
       const refund = await Refund.findByPk(refundId, {
         lock: transaction.LOCK.UPDATE,
@@ -911,7 +961,8 @@ export class PaymentService {
       if (!refund) {
         throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Refund not found', { code: 'REFUND_NOT_FOUND' });
       }
-      if (![REFUND_STATUS.REQUESTED, REFUND_STATUS.APPROVED].includes(refund.status)) {
+      if (verifiedRefund ? (refund.status !== REFUND_STATUS.PROCESSING || refund.providerRefundRef !== verifiedRefund.providerRefundRef)
+        : ![REFUND_STATUS.REQUESTED, REFUND_STATUS.APPROVED].includes(refund.status)) {
         throw new ApiError(
           HTTP_STATUS.CONFLICT,
           `Refund is already finalized in status ${refund.status}`,
@@ -929,6 +980,12 @@ export class PaymentService {
       });
 
       if (action === 'REJECT') {
+        if (refund.status === REFUND_STATUS.APPROVED || payment?.metadata?.latePaymentReconciliation || !booking?.cancelledAt) {
+          throw new ApiError(409, 'Automatic refunds require settlement');
+        }
+        if (booking.status === BOOKING_STATUS.REFUND_PENDING) {
+          await booking.update({ status: BOOKING_STATUS.CANCELLED }, { transaction });
+        }
         await refund.update(
           {
             status: REFUND_STATUS.REJECTED,
@@ -963,7 +1020,8 @@ export class PaymentService {
         return refund;
       }
 
-      const gatewayResult = await this.provider.refundPayment({
+      if (payment?.provider !== env.paymentProvider) throw new ApiError(409, 'Payment provider mismatch');
+      const gatewayResult = verifiedRefund || await this.provider.refundPayment({
         providerTransactionRef: payment.providerTransactionRef,
         amountMinor: Number(refund.amountMinor),
         currency: refund.currency,

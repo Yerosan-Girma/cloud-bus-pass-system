@@ -95,6 +95,8 @@ export class BusPassRepository extends BaseRepository {
     const { rows, count } = await this.model.findAndCountAll({
       where,
       include: [
+        { model: PassUsage, as: 'usages', separate: true, attributes: ['id', 'busPassId', 'usedAt', 'ridesDeducted'],
+          order: [['usedAt', 'DESC']], limit: 20 },
         {
           model: BusPassPlan,
           as: 'plan',

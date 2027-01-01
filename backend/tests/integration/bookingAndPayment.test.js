@@ -124,6 +124,27 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
     await sequelize.close();
   });
 
+  test('Maintenance is blocked while the bus has an active trip', async () => {
+    const res = await request(app).patch('/api/v1/operator/buses/' + testBusId)
+      .set('Authorization', 'Bearer ' + operatorToken).send({ status: 'MAINTENANCE' });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('BUS_HAS_ACTIVE_TRIPS');
+  });
+
+  test('Only administrators can publish or clear a public notice', async () => {
+    const url = '/api/v1/admin/notice';
+    const original = (await request(app).get('/api/v1/notice')).body.data.message;
+    const update = (token, message) => request(app).put(url)
+      .set('Authorization', 'Bearer ' + token).send({ message });
+    await update(passengerToken, 'test').expect(403);
+    try {
+      await update(adminToken, 'Schedule change').expect(200);
+      expect((await request(app).get('/api/v1/notice')).body.data.message).toBe('Schedule change');
+    } finally {
+      await update(adminToken, original).expect(200);
+    }
+  });
+
   test('Operator cannot schedule overlapping trips for same bus and Passenger cannot access operator endpoints', async () => {
     const dep = new Date(Date.now() + 72.5 * 3600_000);
     const arr = new Date(Date.now() + 73.5 * 3600_000);
@@ -161,6 +182,7 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       .send({
         tripId: testTripId,
         seatIds: pickedSeatIds,
+        travelers: pickedSeatIds.map((seatId, i) => ({ seatId, name: 'Traveler ' + i, phone: '+251911223344' })),
         passengerName: 'Abebe Integration',
         passengerPhone: '+251911223344',
         passengerEmail: 'abebe@test.local',
@@ -182,6 +204,7 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       .send({
         tripId: testTripId,
         seatIds: pickedSeatIds,
+        travelers: pickedSeatIds.map((seatId, i) => ({ seatId, name: 'Traveler ' + i, phone: '+251911223344' })),
         passengerName: 'Abebe Integration',
         passengerPhone: '+251911223344',
         passengerEmail: 'abebe@test.local',
@@ -248,6 +271,17 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       .send(okPayload);
     expect(okRes.status).toBe(200);
     expect(okRes.body.data.booking.status).toBe('CONFIRMED');
+    const names = (await Ticket.findAll({ where: { bookingId: booking.id } })).map(t => t.passengerName);
+    expect(names.sort()).toEqual(['Traveler 0', 'Traveler 1']);
+    for (const status of ['FAILED','PENDING']) {
+      const stale = JSON.stringify({ ...JSON.parse(okPayload), status, eventId: crypto.randomUUID() });
+      await request(app).post('/api/v1/payments/webhook').set('Content-Type','application/json')
+        .set('x-webhook-signature', signMockWebhookPayload(stale)).send(stale).expect(200);
+      expect((await Payment.findByPk(payment.id)).status).toBe('SUCCEEDED');
+    }
+    const history = await request(app).get('/api/v1/operator/trips/' + testTripId + '/bookings')
+      .set('Authorization', 'Bearer ' + operatorToken).expect(200);
+    expect(history.body.data.find(b => b.id === booking.id).payments[0].status).toBe('SUCCEEDED');
     expect(okRes.body.data.tickets).toHaveLength(2);
 
     // Send duplicate webhook -> idempotent, zero duplicate tickets
@@ -261,6 +295,17 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
 
     const ticketCount = await Ticket.count({ where: { bookingId: booking.id } });
     expect(ticketCount).toBe(2);
+
+    const moves = pickedSeatIds.map((from,i) => ({ from, to: availableSeats[i + 2].id }));
+    const exchange = () => request(app).post('/api/v1/bookings/' + booking.id + '/exchange')
+      .set('Authorization', 'Bearer ' + passengerToken).send({ tripId: testTripId, moves });
+    const previousTokens = (await Ticket.findAll({ where: { bookingId: booking.id } })).map(t => t.tokenId);
+    await exchange().expect(200);
+    await exchange().expect(409);
+    const changedTickets = await Ticket.findAll({ where: { bookingId: booking.id } });
+    expect(changedTickets.every(t => !previousTokens.includes(t.tokenId))).toBe(true);
+    expect((await TripSeat.findByPk(moves[0].from)).status).toBe('AVAILABLE');
+    expect((await TripSeat.findByPk(moves[0].to)).status).toBe('BOOKED');
 
     // Operator raises future fare price -> confirmed booking keeps original snapshot total
     await request(app)
@@ -292,6 +337,39 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       .get(`/api/v1/bookings/${booking.id}`)
       .set('Authorization', `Bearer ${passengerToken}`);
     expect(Number(reloadedBk.body.data.booking.totalAmountMinor)).toBe(expectedTotal);
+  });
+
+  test('Expired holds commit seat release even when payment returns a conflict', async () => {
+    const seat = await TripSeat.findOne({ where: { tripId: testTripId, status: 'AVAILABLE' } });
+    const auth = 'Bearer ' + passengerToken;
+    const res = await request(app).post('/api/v1/bookings').set('Authorization', auth).send({
+      tripId: testTripId, seatIds: [seat.id], passengerName: 'Late Customer',
+      passengerPhone: '+251911223345', passengerEmail: 'hold@test.local', idempotencyKey: crypto.randomUUID()
+    }).expect(201);
+    const { id } = res.body.data.booking;
+    createdBookingIds.push(id);
+    await Booking.update({ expiresAt: new Date(Date.now() - 5000) }, { where: { id } });
+    await request(app).post('/api/v1/payments/initiate').set('Authorization', auth)
+      .send({ bookingId: id, idempotencyKey: crypto.randomUUID() }).expect(409);
+    expect((await seat.reload()).status).toBe('AVAILABLE');
+    expect((await Booking.findByPk(id)).status).toBe('EXPIRED');
+  });
+
+  test('Support submissions, admin responses and passenger access', async () => {
+    const info = { name: 'Test Passenger', email: 'test@example.org', category: 'Booking', subject: 'Travel help', message: 'Can I change seats?' };
+    const auth = 'Bearer ' + passengerToken;
+    await request(app).post('/api/v1/support').send({}).expect(400);
+    const saved = await request(app).post('/api/v1/support').set('Authorization', auth).send(info).expect(201);
+    const id = saved.body.data.id;
+    try {
+      await request(app).get('/api/v1/admin/support').set('Authorization', auth).expect(403);
+      await request(app).post('/api/v1/admin/support/' + id + '/replies').set('Authorization', 'Bearer ' + adminToken)
+        .send({ message: 'We can check availability.' }).expect(200);
+      const inbox = await request(app).get('/api/v1/support/me').set('Authorization', auth).expect(200);
+      expect(inbox.body.data.rows.find(row => row.id === id).replies).toHaveLength(1);
+    } finally {
+      await sequelize.models.SupportTicket.destroy({ where: { id } });
+    }
   });
 
   test('Late payment after reservation expiry routes to safe refund reconciliation without double booking', async () => {
@@ -363,5 +441,21 @@ describe('Phase 2H Integration Tests: Operator Scheduling, Bookings, Pricing Sna
       .send({ action: 'APPROVE_AND_REFUND', note: 'Approved late payment reconciliation' });
     expect(adminRfdRes.status).toBe(200);
     expect(adminRfdRes.body.data.refund.status).toBe('COMPLETED');
+  });
+
+  test('Boarding changes preserve confirmed seats and a cancellation credits the passenger once', async () => {
+    const path = '/api/v1/operator/trips/' + testTripId;
+    const auth = 'Bearer ' + operatorToken;
+    const booked = await Booking.findOne({ where: { tripId: testTripId, status: 'CONFIRMED' } });
+    await request(app).patch(path).set('Authorization', auth).send({ status: 'BOARDING' }).expect(200);
+    await request(app).patch(path).set('Authorization', auth).send({ status: 'SCHEDULED' }).expect(409);
+    const cancel = () => request(app).post(path + '/cancel').set('Authorization', auth).send({ reason: 'Service suspended' });
+    const results = await Promise.all([cancel(), cancel()]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const refunds = await Refund.findAll({ where: { bookingId: booked.id } });
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0].requestedBy).toBe(booked.userId);
+    expect(await BookingSeat.count({ where: { bookingId: booked.id, isActiveLock: true } })).toBe(0);
+    expect(await Notification.count({ where: { userId: booked.userId, eventType: 'TRIP_CANCELLED', metadata: { bookingId: booked.id } } })).toBe(1);
   });
 });

@@ -4,6 +4,7 @@ import { logger } from './logger.js';
 
 const commonOptions = {
   dialect: 'postgres',
+  ...(env.isProduction ? { dialectOptions: { ssl: { rejectUnauthorized: true } } } : {}),
   logging: (sql) => logger.debug(sql),
   pool: {
     max: 10,

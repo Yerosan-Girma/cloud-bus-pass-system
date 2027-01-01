@@ -1,12 +1,14 @@
 # Cloud-Based Bus Pass and Ticket Booking System
 
-Production-oriented modular monorepo for online intercity bus ticket booking and digital commuter bus passes, developed and verified 100% locally with **PostgreSQL**, **Docker Compose**, and **LocalStack AWS** (`http://localhost:4566`), and prepared for low-cost AWS deployment using **AWS CLI**, **Amazon ECR**, **Amazon EC2**, **AWS Lambda**, **Amazon API Gateway**, **S3**, **DynamoDB**, **SQS**, and **SNS** (no Terraform).
+Production-oriented modular monorepo for online intercity bus ticket booking and digital commuter bus passes, designed for local development with **PostgreSQL**, **Docker Compose**, and **LocalStack AWS** (`http://localhost:4566`), and prepared for low-cost AWS deployment using **AWS CLI**, **Amazon ECR**, **Amazon EC2**, **AWS Lambda**, **Amazon API Gateway**, **S3**, **DynamoDB**, **SQS**, and **SNS** (no Terraform).
+
+See the [upgrade guide](docs/booking-upgrade.md) for existing installations, a page-by-page walkthrough, email verification and optional AWS scaling.
 
 ## Technology Stack
 
 - **Frontend**: React 18 (Vite), JavaScript ES6+, Tailwind CSS, React Router v7, Axios (with JWT refresh & CSRF), TanStack Query, React Hook Form, Lucide React
 - **Backend**: Node.js 22, Express.js, JavaScript ES6+, PostgreSQL (`Ticket`), Sequelize ORM, JWT authentication, bcrypt, Joi validation, AWS SDK v3, PDFKit, QRCode
-- **Cloud Services**: Amazon S3 (private tickets/receipts & bus images), AWS Lambda (HTTP adapter + 5 background workers), Amazon DynamoDB (high-volume scans/activity + TTL), Amazon API Gateway, Amazon SQS + DLQs, Amazon SNS
+- **Cloud Services**: Amazon S3 (private tickets/receipts & bus images), AWS Lambda (HTTP adapter + 5 background workers), Amazon DynamoDB (high-volume scans/activity + TTL), Amazon API Gateway, Amazon SQS + DLQs, Amazon SNS, optional Amazon SES
 - **DevOps & Testing**: Docker, Docker Compose (dev + production Nginx multi-stage builds), LocalStack, AWS CLI, GitHub Actions, Jest, Supertest, Vitest, Playwright, k6 scripts
 
 ## Implemented Capabilities
@@ -23,6 +25,8 @@ Production-oriented modular monorepo for online intercity bus ticket booking and
 ```powershell
 cd C:\Users\yeros\project\cloud-bus-pass-system
 
+npm ci
+
 # 1. Start your existing LocalStack container (do not launch a conflicting one)
 docker start localstack
 Invoke-RestMethod -Uri "http://localhost:4566/_localstack/health"
@@ -34,9 +38,8 @@ powershell -ExecutionPolicy Bypass -File .\infrastructure\localstack\init.ps1
 docker compose up -d --build
 
 # 4. Run PostgreSQL migrations & all 3 seeders (users, baseline operator/routes, sample trips)
-npm --workspace=backend run migrate
-npm --workspace=backend run seed
 docker compose exec -T backend npm run migrate
+# Only for a new development database
 docker compose exec -T backend npm run seed
 ```
 

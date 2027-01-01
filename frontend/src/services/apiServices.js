@@ -27,6 +27,9 @@ export const authService = {
     const { data } = await apiClient.patch('/auth/me', payload);
     return data.data.user;
   },
+  async verifyEmail(code) {
+    return code ? apiClient.post('/auth/verification/confirm', { code }) : apiClient.post('/auth/verification');
+  },
   async forgotPassword(email) {
     const { data } = await apiClient.post('/auth/forgot-password', { email });
     return data;
@@ -233,6 +236,10 @@ export const operatorService = {
   async cancelTrip(tripId, reason) {
     const { data } = await apiClient.post(`/operator/trips/${tripId}/cancel`, { reason });
     return data.data.trip;
+  },
+  async getTripBookings(tripId) {
+    const { data } = await apiClient.get('/operator/trips/' + tripId + '/bookings');
+    return data.data;
   },
   async getManifest(tripId) {
     const { data } = await apiClient.get(`/operator/trips/${tripId}/manifest`);

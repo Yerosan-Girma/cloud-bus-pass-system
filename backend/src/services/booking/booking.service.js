@@ -137,10 +137,15 @@ export class BookingService {
   async createBooking(user, payload, actorContext = {}) {
     const uniqueSeatIds = [...new Set(payload.seatIds)].sort();
     const idempotencyKey = payload.idempotencyKey || actorContext.idempotencyKey || null;
+    const travelers = new Map(payload.travelers?.map(t => [t.seatId, t]));
+    if (payload.travelers && (travelers.size !== uniqueSeatIds.length || uniqueSeatIds.some(id => !travelers.has(id)))) {
+      throw new ApiError(400, 'Enter one traveler per selected seat', { code: 'TRAVELER_MISMATCH' });
+    }
     const normalizedPayload = {
       userId: user.id,
       tripId: payload.tripId,
       seatIds: uniqueSeatIds,
+      travelers: payload.travelers && uniqueSeatIds.map(id => travelers.get(id)),
       passengerName: payload.passengerName,
       passengerPhone: payload.passengerPhone,
       passengerEmail: payload.passengerEmail
@@ -285,6 +290,8 @@ export class BookingService {
             bookingId: booking.id,
             tripId: trip.id,
             tripSeatId: seat.id,
+            travelerName: travelers.get(seat.id)?.name || payload.passengerName,
+            travelerPhone: travelers.get(seat.id)?.phone || payload.passengerPhone,
             seatNumber: seat.seatNumber,
             unitFareMinor: breakdownMap.get(seat.id).unitFareMinor,
             isActiveLock: true
@@ -441,6 +448,9 @@ export class BookingService {
         transaction
       });
 
+      if (await Ticket.count({ where: { bookingId: booking.id, status: TICKET_STATUS.USED }, transaction })) {
+        throw new ApiError(409, 'This booking has already been used for boarding', { code: 'ALREADY_BOARDED' });
+      }
       if (user.role !== USER_ROLES.ADMIN && trip && new Date(trip.departureTime).getTime() <= Date.now()) {
         throw new ApiError(HTTP_STATUS.CONFLICT, 'Cannot cancel booking after trip departure', {
           code: 'TRIP_ALREADY_DEPARTED'
@@ -505,7 +515,7 @@ export class BookingService {
             refundReference: generateId('rfd'),
             bookingId: booking.id,
             paymentId: succeededPayment.id,
-            requestedBy: user.id,
+            requestedBy: booking.userId,
             amountMinor: booking.totalAmountMinor,
             currency: booking.currency,
             reason,

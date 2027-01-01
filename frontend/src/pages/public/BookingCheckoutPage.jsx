@@ -42,7 +42,7 @@ export function BookingCheckoutPage() {
   } = useForm({
     defaultValues: {
       passengerName: user?.fullName || '',
-      passengerPhone: user?.phone || '+251911000004',
+      passengerPhone: user?.phone || '',
       passengerEmail: user?.email || ''
     }
   });
@@ -77,6 +77,9 @@ export function BookingCheckoutPage() {
       const bookingRes = await bookingService.createBooking({
         tripId: trip.id,
         seatIds: selectedSeats.map((s) => s.id),
+        travelers: selectedSeats.length > 1 ? selectedSeats.map((s, i) => ({
+          seatId: s.id, name: formValues.travelers[i].name, phone: formValues.travelers[i].phone
+        })) : undefined,
         passengerName: formValues.passengerName,
         passengerPhone: formValues.passengerPhone,
         passengerEmail: formValues.passengerEmail,
@@ -180,6 +183,19 @@ export function BookingCheckoutPage() {
                 </FormField>
               </div>
 
+              {selectedSeats.length > 1 && selectedSeats.map((seat, index) => (
+                <fieldset key={seat.id} className="grid gap-3 rounded-xl border p-4 sm:grid-cols-2">
+                  <legend className="px-2 font-semibold">Seat {seat.seatNumber}</legend>
+                  {['name', 'phone'].map(field => (
+                    <label key={field} className="text-sm">
+                      {field === 'name' ? 'Traveler name' : 'Traveler phone'}
+                      <input type={field === 'name' ? 'text' : 'tel'} className="mt-1 w-full rounded-md border p-2"
+                        required minLength={field === 'name' ? 2 : 7} maxLength={field === 'name' ? 150 : 32}
+                        {...register('travelers.' + index + '.' + field, { required: true })} />
+                    </label>
+                  ))}
+                </fieldset>
+              ))}
               <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
                 <label className="flex items-start gap-2.5 text-xs text-[#475569] cursor-pointer">
                   <input

@@ -120,12 +120,12 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
     await sequelize.close();
   });
 
-  test('1. Only ONE passenger wins when 8 users concurrently attempt to reserve the exact same seat', async () => {
+  test('1. Only ONE passenger wins when 100 concurrent requests from 8 users attempt to reserve the exact same seat', async () => {
     const seatsRes = await request(app).get(`/api/v1/trips/${tripId}/seats`);
     const contestedSeat = seatsRes.body.data.seats[0];
 
     const attempts = await Promise.all(
-      passengerTokens.map((token, idx) =>
+      Array.from({ length: 100 }, (_, idx) => passengerTokens[idx % passengerTokens.length]).map((token, idx) =>
         request(app)
           .post('/api/v1/bookings')
           .set('Authorization', `Bearer ${token}`)
@@ -148,7 +148,7 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
     }
 
     expect(winners).toHaveLength(1);
-    expect(conflicts).toHaveLength(passengerTokens.length - 1);
+    expect(conflicts).toHaveLength(99);
 
     const activeLocks = await BookingSeat.count({
       where: { tripSeatId: contestedSeat.id, isActiveLock: true }
@@ -257,7 +257,7 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
     expect(rejectedScans).toHaveLength(5);
   });
 
-  test('4. Concurrent bus pass scans never over-deduct rides below zero', async () => {
+  test('4. One debit per pass and departure, even with distinct scan keys', async () => {
     const planRes = await request(app)
       .post('/api/v1/passes/plans')
       .set('Authorization', `Bearer ${operatorToken}`)
@@ -300,8 +300,20 @@ describe('Phase 2H Concurrency Tests: Double Booking, Duplicate Webhooks, Simult
     const accepted = passScans.filter((r) => r.status === 200);
     const exhausted = passScans.filter((r) => r.status === 409);
 
-    expect(accepted).toHaveLength(2);
-    expect(exhausted).toHaveLength(3);
+    expect(accepted).toHaveLength(1);
+    expect(exhausted).toHaveLength(4);
+    expect(exhausted.every(r => r.body.code === 'DUPLICATE_BOARDING')).toBe(true);
+    expect((await BusPass.findByPk(busPass.id)).remainingRides).toBe(1);
+    // The second ride remains usable on another departure.
+    const schedule = await Trip.findByPk(tripId);
+    const nextTrip = await Trip.create({
+      availableSeats: 0, operatorId: schedule.operatorId, routeId: schedule.routeId, busId: schedule.busId,
+      inspectorUserId: SEEDED_INSPECTOR_ID, departureTime: new Date(Date.now() + 130 * 3600000),
+      arrivalTime: new Date(Date.now() + 132 * 3600000)
+    });
+    createdTripIds.push(nextTrip.id);
+    await request(app).post('/api/v1/passes/validate').set('Authorization', 'Bearer ' + inspectorToken)
+      .send({ passReference: busPass.passReference, tripId: nextTrip.id, idempotencyKey: crypto.randomUUID() }).expect(200);
 
     const finalPass = await BusPass.findByPk(busPass.id);
     expect(Number(finalPass.remainingRides)).toBe(0);

@@ -37,6 +37,28 @@ describe('Phase 2A Authentication, Session Rotation, CSRF, Lockout & RBAC', () =
     await sequelize.close();
   });
 
+  test('verification codes are single use and never returned in the user profile', async () => {
+    const email = 'verify.' + Date.now() + '@test.local';
+    const res = await request(app).post('/api/v1/auth/register').send({
+      fullName: 'Verification Test', email, password: 'Password123!'
+    }).expect(201);
+    const { user, accessToken } = res.body.data;
+    createdUserIds.push(user.id);
+    let code;
+    await new AuthService().requestVerification(user.id, async (to, subject, body) => {
+      expect(to).toBe(email);
+      code = body.slice(-16);
+    });
+    const confirm = value => request(app).post('/api/v1/auth/verification/confirm')
+      .set('Authorization', 'Bearer ' + accessToken).send({ code: value });
+    await confirm('0'.repeat(16)).expect(400);
+    await confirm(code).expect(204);
+    await confirm(code).expect(400);
+    const profile = await request(app).get('/api/v1/auth/me').set('Authorization', 'Bearer ' + accessToken);
+    expect(profile.body.data.user.emailVerifiedAt).toBeTruthy();
+    expect(profile.body.data.user.verificationHash).toBeUndefined();
+  });
+
   test('register -> login -> profile -> refresh rotation -> reuse detection -> logout', async () => {
     const uniqueEmail = `passenger.${Date.now()}@test.local`;
     const password = 'Password123!';

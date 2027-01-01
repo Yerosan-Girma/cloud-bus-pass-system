@@ -12,6 +12,17 @@ dotenv.config({ path: path.join(MONOREPO_ROOT, '.env') });
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 
+if (nodeEnv === 'production') {
+  for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'QR_SIGNING_SECRET']) {
+    if (!process.env[name] || process.env[name].length < 32 || process.env[name].startsWith('local_dev_')) {
+      throw new Error(name + ' must be set to a production secret of at least 32 characters');
+    }
+  }
+  if (!process.env.DATABASE_URL && !(process.env.DB_HOST && process.env.DB_USER && process.env.DB_NAME)) {
+    throw new Error('Configure production PostgreSQL before starting the service');
+  }
+}
+
 function buildDatabaseUrl() {
   if (process.env.DB_HOST && process.env.DB_NAME && process.env.DB_USER) {
     const user = encodeURIComponent(process.env.DB_USER);
@@ -49,7 +60,7 @@ export const env = Object.freeze({
   },
   aws: {
     region: process.env.AWS_REGION || 'us-east-1',
-    endpointUrl: process.env.AWS_ENDPOINT_URL || 'http://localhost:4566',
+    endpointUrl: process.env.AWS_ENDPOINT_URL || (nodeEnv === 'production' ? undefined : 'http://localhost:4566'),
     accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'test',
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'test',
     s3TicketBucket: process.env.AWS_S3_TICKET_BUCKET || 'bus-pass-tickets-local',

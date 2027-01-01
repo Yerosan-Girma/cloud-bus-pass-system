@@ -6,8 +6,10 @@ export const handler = async (event, context = {}) => {
     const body = typeof record?.body === 'string' ? safeParse(record.body) : record;
     const eventType = body?.eventType || 'PING';
 
-    if (typeof context.processTicketFn === 'function') {
-      const result = await context.processTicketFn(body);
+    if (eventType !== 'PING' || record?.body) {
+      const processTicket = context.processTicketFn ||
+        (await import('../../backend/src/jobs/documents.js')).processBookingQueueMessage;
+      const result = await processTicket(body);
       processed.push({
         lambda: 'ticket-generator',
         messageId: record?.messageId || 'direct-invoke',

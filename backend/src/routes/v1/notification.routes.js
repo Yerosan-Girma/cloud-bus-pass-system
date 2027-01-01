@@ -1,3 +1,4 @@
+import { waitForUpdate } from '../../events/liveUpdates.js';
 import { Router } from 'express';
 import Joi from 'joi';
 import * as notificationController from '../../controllers/notification.controller.js';
@@ -16,4 +17,5 @@ router.patch(
   notificationController.markAsRead
 );
 
+router.get('/changes', (req, res) => waitForUpdate('notifications:' + req.user.id, res));
 export default router;

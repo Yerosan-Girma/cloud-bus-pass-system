@@ -31,6 +31,7 @@ router.get(
 // Remaining operator management endpoints require OPERATOR or ADMIN
 router.use(authorize(USER_ROLES.OPERATOR, USER_ROLES.ADMIN));
 
+router.get('/trips/:tripId/bookings', validate({ params: updateTripSchema.params }), operatorController.getTripBookings);
 router.get('/me', operatorController.getMyOperators);
 router.get('/staff', operatorController.listStaff);
 router.post('/staff', validate(assignStaffSchema), operatorController.assignStaff);

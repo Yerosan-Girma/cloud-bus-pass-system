@@ -8,6 +8,7 @@ import { LoadingSpinner } from '../components/common/UiFeedback.jsx';
 import { HomePage } from '../pages/public/HomePage.jsx';
 import { LoginPage } from '../pages/auth/LoginPage.jsx';
 
+const SupportPage = lazy(() => import('../pages/SupportPage.jsx'));
 const SearchTripsPage = lazy(() =>
   import('../pages/public/SearchTripsPage.jsx').then((m) => ({ default: m.SearchTripsPage }))
 );
@@ -124,6 +125,9 @@ const OperatorTripsPage = lazy(() =>
 );
 const OperatorFaresPage = lazy(() =>
   import('../pages/operator/OperatorDashboardPage.jsx').then((m) => ({ default: m.OperatorFaresPage }))
+);
+const OperatorBookingsPage = lazy(() =>
+  import('../pages/operator/OperatorPages.jsx').then(m => ({ default: m.OperatorBookingsPage }))
 );
 const OperatorManifestsPage = lazy(() =>
   import('../pages/operator/OperatorDashboardPage.jsx').then((m) => ({ default: m.OperatorManifestsPage }))
@@ -251,6 +255,7 @@ export function AppRoutes() {
         <Route path={APP_ROUTES.BOOKING_CONFIRMATION} element={<ProtectedRoute><BookingConfirmationPage /></ProtectedRoute>} />
 
         {/* Passenger Portal */}
+        <Route path="/passenger/support" element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><SupportPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.PASSENGER} element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><PassengerDashboardPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.PASSENGER_BOOKINGS} element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><PassengerBookingsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.PASSENGER_TICKETS} element={<ProtectedRoute allowedRoles={PASSENGER_ROLES}><PassengerTicketsPage /></ProtectedRoute>} />
@@ -270,7 +275,7 @@ export function AppRoutes() {
         <Route path={APP_ROUTES.OPERATOR_ROUTES} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorRoutesPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_TRIPS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorTripsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_FARES} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorFaresPage /></ProtectedRoute>} />
-        <Route path={APP_ROUTES.OPERATOR_BOOKINGS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorManifestsPage /></ProtectedRoute>} />
+        <Route path={APP_ROUTES.OPERATOR_BOOKINGS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorBookingsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_MANIFESTS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorManifestsPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_STAFF} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorStaffPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.OPERATOR_REPORTS} element={<ProtectedRoute allowedRoles={OPERATOR_ROLES}><OperatorReportsPage /></ProtectedRoute>} />
@@ -286,6 +291,7 @@ export function AppRoutes() {
         <Route path={APP_ROUTES.INSPECTOR_PROFILE} element={<ProtectedRoute allowedRoles={INSPECTOR_ROLES}><InspectorProfilePage /></ProtectedRoute>} />
 
         {/* Admin Console */}
+        <Route path="/admin/support" element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><SupportPage admin/></ProtectedRoute>} />
         <Route path={APP_ROUTES.ADMIN} element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><AdminOverviewPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.ADMIN_USERS} element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><AdminUsersPage /></ProtectedRoute>} />
         <Route path={APP_ROUTES.ADMIN_OPERATORS} element={<ProtectedRoute allowedRoles={ADMIN_ROLES}><AdminOperatorsPage /></ProtectedRoute>} />
