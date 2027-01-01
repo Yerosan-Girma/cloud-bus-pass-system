@@ -1,3 +1,4 @@
+import { useLiveUpdates } from '../../services/useLiveUpdates.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -41,6 +42,7 @@ const CHECKOUT_STEPS = [
 
 export function TripDetailsPage() {
   const { id } = useParams();
+  useLiveUpdates(id);
   const location = useLocation();
   const navigate = useNavigate();
   const { isAuthenticated } = useAuth();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import jsQR from 'jsqr';
 import {
@@ -161,6 +161,10 @@ function QrScannerCore({ mode = 'TICKET' }) {
 
   async function submitVerification(tokenValue, referenceValue) {
     if (!tokenValue && !referenceValue) return;
+    if (mode !== 'TICKET' && !selectedTripId) {
+      toast.error('Select an assigned trip before validating this pass.');
+      return;
+    }
     setSubmitting(true);
     setVerdict(null);
     try {
@@ -308,14 +312,14 @@ function QrScannerCore({ mode = 'TICKET' }) {
           }}
           className="space-y-4"
         >
-          <FormField id="insp-trip" label="Assigned Trip Scope (Optional)">
+          <FormField id="insp-trip" label={mode === 'TICKET' ? 'Assigned trip (optional)' : 'Assigned trip (required)'}>
             <select
               id="insp-trip"
               value={selectedTripId}
               onChange={(e) => setSelectedTripId(e.target.value)}
               className="min-h-[46px] w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A]"
             >
-              <option value="">Any authorized trip assigned to you</option>
+              <option value="">{mode === 'TICKET' ? 'Any authorized trip' : 'Choose a trip'}</option>
               {assignedTrips.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.route?.originStation?.city} &rarr; {t.route?.destinationStation?.city} (
@@ -472,7 +476,8 @@ export function InspectorValidatePassPage() {
 }
 
 export function InspectorBoardingListPage() {
-  const [selectedTripId, setSelectedTripId] = useState('');
+  const [params] = useSearchParams();
+  const [selectedTripId, setSelectedTripId] = useState(params.get('tripId') || '');
   const [search, setSearch] = useState('');
 
   const tripsQ = useQuery({ queryKey: ['inspector-trips'], queryFn: inspectorService.listAssignedTrips });
@@ -482,10 +487,13 @@ export function InspectorBoardingListPage() {
   const manifestQ = useQuery({
     queryKey: ['inspector-manifest', effectiveTripId],
     queryFn: () => operatorService.getManifest(effectiveTripId),
+    refetchInterval: 10000,
     enabled: Boolean(effectiveTripId)
   });
 
   const bookings = manifestQ.data?.passengerBookings || [];
+  const boarding = bookings.flatMap(b => b.tickets || []);
+  const boarded = boarding.filter(t => t.status === 'USED').length;
   const filtered = bookings.filter((b) => {
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
@@ -501,7 +509,7 @@ export function InspectorBoardingListPage() {
       <div className="space-y-6">
         <div>
           <h1 className="text-page-heading font-heading text-[#0F172A]">Boarding Manifest</h1>
-          <p className="text-sm text-[#64748B]">Verify passenger seat allocations and boarded ticket statuses.</p>
+          <p className="text-sm text-[#64748B]">{boarded} boarded · {boarding.length - boarded} remaining · {boarding.length} tickets</p>
         </div>
 
         <Card padding="sm">

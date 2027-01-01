@@ -29,6 +29,7 @@ test.describe('BusGo Cloud End-to-End Critical Flows', () => {
     await page.getByRole('button', { name: /Continue to Checkout/i }).click();
 
     await expect(page).toHaveURL(/\/checkout/);
+    await page.locator('form input[type="checkbox"]').check();
     await page.getByRole('button', { name: /Confirm Hold & Proceed to Payment/i }).click();
 
     await expect(page).toHaveURL(/\/payment\/status/);

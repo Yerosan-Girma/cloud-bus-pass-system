@@ -24,7 +24,6 @@ import { RouteTimeline } from '../../components/booking/RouteTimeline.jsx';
 import { StaggerCard } from '../../components/feedback/MotionPrimitives.jsx';
 import { formatMoney } from '../../utils/formatCurrency.js';
 import {
-  calcDurationMinutes,
   extractAmenities,
   formatLayoutType,
   getCorridorPhoto
@@ -56,7 +55,7 @@ export function SearchTripsPage() {
   const destination = searchParams.get('destination') || '';
   const travelDate = searchParams.get('travelDate') || '';
   const minSeats = searchParams.get('minSeats') || '1';
-  const page = Number(searchParams.get('page') || 1);
+  const [page, setPage] = useState(1);
 
   const serverQuery = useMemo(() => {
     const q = {
@@ -65,6 +64,10 @@ export function SearchTripsPage() {
       travelDate,
       minSeats,
       departurePeriod,
+      operatorId: selectedOperator,
+      layout: selectedLayout,
+      amenities: selectedAmenities.join(','),
+      sortBy,
       page: String(page),
       limit: '20'
     };
@@ -72,56 +75,23 @@ export function SearchTripsPage() {
       q.maxPriceMinor = String(Math.round(Number(maxPriceEtb) * 100));
     }
     return Object.fromEntries(Object.entries(q).filter(([, v]) => v !== '' && v != null));
-  }, [origin, destination, travelDate, minSeats, departurePeriod, maxPriceEtb, page]);
+  }, [origin, destination, travelDate, minSeats, departurePeriod, maxPriceEtb, page, selectedOperator, selectedLayout, selectedAmenities, sortBy]);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['trips-search', serverQuery],
     queryFn: () => tripService.searchTrips(serverQuery)
   });
 
-  const rawTrips = useMemo(() => data?.data || [], [data]);
-
-  const operatorOptions = useMemo(() => {
-    const map = new Map();
-    for (const t of rawTrips) {
-      if (t.operator?.id) map.set(t.operator.id, t.operator.name);
-    }
-    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [rawTrips]);
-
-  const filteredAndSortedTrips = useMemo(() => {
-    let list = [...rawTrips];
-
-    if (selectedOperator) {
-      list = list.filter((t) => t.operator?.id === selectedOperator);
-    }
-    if (selectedLayout) {
-      list = list.filter((t) => t.bus?.seatLayoutType === selectedLayout);
-    }
-    if (selectedAmenities.length > 0) {
-      list = list.filter((t) =>
-        selectedAmenities.every((key) => Boolean(t.bus?.amenities?.[key]))
-      );
-    }
-
-    list.sort((a, b) => {
-      if (sortBy === 'lowest_price') {
-        const fa = Number(getLowestFare(a)?.finalFareMinor ?? Number.MAX_SAFE_INTEGER);
-        const fb = Number(getLowestFare(b)?.finalFareMinor ?? Number.MAX_SAFE_INTEGER);
-        return fa - fb;
-      }
-      if (sortBy === 'shortest_duration') {
-        const da = calcDurationMinutes(a.departureTime, a.arrivalTime) || Number.MAX_SAFE_INTEGER;
-        const db = calcDurationMinutes(b.departureTime, b.arrivalTime) || Number.MAX_SAFE_INTEGER;
-        return da - db;
-      }
-      return new Date(a.departureTime).getTime() - new Date(b.departureTime).getTime();
-    });
-
-    return list;
-  }, [rawTrips, selectedOperator, selectedLayout, selectedAmenities, sortBy]);
+  const operatorOptions = data?.meta?.operators || [];
+  const filteredAndSortedTrips = data?.data || [];
+  const pages = data?.meta?.totalPages || 1;
+  function changeFilter(setter, value) {
+    setPage(1);
+    setter(value);
+  }
 
   function handleModifySubmit(payload) {
+    setPage(1);
     const next = new URLSearchParams();
     if (payload.origin) next.set('origin', payload.origin);
     if (payload.destination) next.set('destination', payload.destination);
@@ -133,6 +103,7 @@ export function SearchTripsPage() {
   }
 
   function resetAllFilters() {
+    setPage(1);
     setDeparturePeriod('');
     setMaxPriceEtb('');
     setSelectedOperator('');
@@ -143,6 +114,7 @@ export function SearchTripsPage() {
   }
 
   function toggleAmenity(key) {
+    setPage(1);
     setSelectedAmenities((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
     );
@@ -180,7 +152,7 @@ export function SearchTripsPage() {
                 name="departurePeriod"
                 checked={departurePeriod === opt.value}
                 onChange={() => {
-                  setDeparturePeriod(opt.value);
+                  changeFilter(setDeparturePeriod, opt.value);
                   const next = new URLSearchParams(searchParams);
                   if (opt.value) next.set('departurePeriod', opt.value);
                   else next.delete('departurePeriod');
@@ -206,7 +178,7 @@ export function SearchTripsPage() {
           step="50"
           placeholder="e.g. 600"
           value={maxPriceEtb}
-          onChange={(e) => setMaxPriceEtb(e.target.value)}
+          onChange={(e) => changeFilter(setMaxPriceEtb, e.target.value)}
           className="min-h-[40px] w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0D9488] focus:outline-none"
         />
       </div>
@@ -226,7 +198,7 @@ export function SearchTripsPage() {
                 type="radio"
                 name="coachLayout"
                 checked={selectedLayout === opt.value}
-                onChange={() => setSelectedLayout(opt.value)}
+                onChange={() => changeFilter(setSelectedLayout, opt.value)}
                 className="h-4 w-4 text-[#0F766E] focus:ring-[#0D9488]"
               />
               <span className="text-[#0F172A]">{opt.label}</span>
@@ -244,7 +216,7 @@ export function SearchTripsPage() {
           <select
             id="filter-operator"
             value={selectedOperator}
-            onChange={(e) => setSelectedOperator(e.target.value)}
+            onChange={(e) => changeFilter(setSelectedOperator, e.target.value)}
             className="min-h-[40px] w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A]"
           >
             <option value="">All Operators</option>
@@ -362,7 +334,7 @@ export function SearchTripsPage() {
               <select
                 id="sort-trips"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
+                onChange={(e) => changeFilter(setSortBy, e.target.value)}
                 className="min-h-[38px] rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#0F172A] focus:border-[#0D9488] focus:outline-none"
               >
                 <option value="earliest">Earliest departure</option>
@@ -372,6 +344,13 @@ export function SearchTripsPage() {
             </div>
           </div>
 
+          {!isLoading && (page > 1 || pages > 1) && (
+            <nav aria-label="Search pages" className="flex items-center justify-between gap-2 py-3">
+              <Button size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+              <span className="text-sm">Page {page} of {pages} · {data?.meta?.total} departures</span>
+              <Button size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+            </nav>
+          )}
           {isLoading && <TripCardSkeleton count={3} />}
           {isError && <ErrorAlert message={error?.message} onRetry={refetch} />}
 

@@ -1,3 +1,4 @@
+import { useLanguage } from '../../context/Language.jsx';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -85,6 +86,7 @@ const PLATFORM_BENEFITS = [
 ];
 
 export function HomePage() {
+  const { t } = useLanguage();
   const { data: popularRoutes = [] } = useQuery({
     queryKey: ['popular-routes'],
     queryFn: () => tripService.getPopularRoutes(),
@@ -122,7 +124,7 @@ export function HomePage() {
                   BusGo Cloud &middot; Digital Intercity Mobility
                 </span>
                 <h1 className="text-hero font-heading mt-4 text-white">
-                  Your Journey Starts Here.
+                  {t('Your Journey Starts Here.')}
                 </h1>
                 <p className="mt-4 max-w-xl text-sm text-slate-200 sm:text-base lg:text-lg leading-relaxed">
                   Book bus tickets, manage digital passes and travel confidently with a smarter transportation platform.
@@ -133,7 +135,7 @@ export function HomePage() {
                     to={APP_ROUTES.SEARCH}
                     className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#0F766E] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#0D9488] transition-colors"
                   >
-                    Book a Trip
+                    {t('Book a Trip')}
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </Link>
                   <Link
@@ -160,7 +162,7 @@ export function HomePage() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="text-xs font-bold uppercase tracking-wider text-[#0F766E]">Intercity Network</span>
-            <h2 className="text-section-heading font-heading mt-1 text-[#0F172A]">Popular Routes</h2>
+            <h2 className="text-section-heading font-heading mt-1 text-[#0F172A]">{t('Popular Routes')}</h2>
             <p className="mt-1 text-sm text-[#64748B]">
               Direct scheduled departures across key regional corridors with verified operators.
             </p>

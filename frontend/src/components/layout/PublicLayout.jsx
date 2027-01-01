@@ -1,3 +1,5 @@
+import { apiClient } from '../../services/apiClient.js';
+import { useLanguage } from '../../context/Language.jsx';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -38,9 +40,15 @@ function getPortalHome(role) {
 }
 
 export function PublicLayout({ children, fullBleedHero = false }) {
+  const { t, language, choose } = useLanguage();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
+  const { data: notice } = useQuery({
+    queryKey: ['service-notice'],
+    queryFn: async () => (await apiClient.get('/notice')).data.data.message,
+    refetchInterval: 60000
+  });
 
   const { data: popularRoutes = [] } = useQuery({
     queryKey: ['popular-routes'],
@@ -97,7 +105,7 @@ export function PublicLayout({ children, fullBleedHero = false }) {
                   }`
                 }
               >
-                {link.label}
+                {t(link.label)}
               </NavLink>
             ))}
           </nav>
@@ -196,13 +204,13 @@ export function PublicLayout({ children, fullBleedHero = false }) {
                   to={APP_ROUTES.LOGIN}
                   className="inline-flex min-h-[40px] items-center rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC] transition-colors"
                 >
-                  Sign In
+                  {t('Sign In')}
                 </Link>
                 <Link
                   to={APP_ROUTES.REGISTER}
                   className="inline-flex min-h-[40px] items-center rounded-xl bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0D9488] shadow-sm transition-colors"
                 >
-                  Get Started
+                  {t('Get Started')}
                 </Link>
               </div>
             )}
@@ -234,7 +242,7 @@ export function PublicLayout({ children, fullBleedHero = false }) {
                 }`
               }
             >
-              {link.label}
+              {t(link.label)}
             </NavLink>
           ))}
         </div>
@@ -290,20 +298,28 @@ export function PublicLayout({ children, fullBleedHero = false }) {
                 onClick={() => setMobileOpen(false)}
                 className="flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm font-semibold text-[#0F172A]"
               >
-                Sign In
+                {t('Sign In')}
               </Link>
               <Link
                 to={APP_ROUTES.REGISTER}
                 onClick={() => setMobileOpen(false)}
                 className="flex min-h-[44px] items-center justify-center rounded-xl bg-[#0F766E] px-3 py-2 text-sm font-semibold text-white"
               >
-                Get Started
+                {t('Get Started')}
               </Link>
             </div>
           )}
         </div>
       </Drawer>
 
+      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-end gap-2 px-4 py-1 text-xs">
+        {notice && <p role="status" className="mr-auto min-w-0 rounded-md bg-amber-50 px-3 py-2 text-amber-900 break-words">{notice}</p>}
+        <label>Navigation &amp; search
+          <select aria-label="Navigation and search language" className="ml-2 rounded border bg-white p-2" value={language} onChange={e => choose(e.target.value)}>
+            <option value="en">English</option><option value="om">Afaan Oromoo</option><option value="am">አማርኛ</option>
+          </select>
+        </label>
+      </div>
       <main
         id="main-content"
         className={fullBleedHero ? 'flex-1 w-full' : 'mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8'}

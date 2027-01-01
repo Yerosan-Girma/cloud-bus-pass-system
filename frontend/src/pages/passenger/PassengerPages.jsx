@@ -1049,13 +1049,21 @@ export function PassengerPassesPage() {
 
         <div className="space-y-4">
           {filtered.map((p) => (
+            <div key={p.id} className="space-y-2">
+            {p.status === 'ACTIVE' && p.expiresAt && new Date(p.expiresAt) - Date.now() <= 3 * 86400000 &&
+              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Renew soon. Your pass expires {formatUtcDateTime(p.expiresAt)}.</p>}
             <DigitalPassCard
-              key={p.id}
               busPass={p}
               busy={busyId === p.id}
               onActivate={handleActivate}
               onRenew={handleRenew}
             />
+            <details className="rounded-xl border bg-white p-4 text-sm">
+              <summary className="cursor-pointer font-semibold">Ride history · latest 20</summary>
+              {!p.usages?.length && <p className="mt-2">No rides recorded.</p>}
+              {p.usages?.map(ride => <p key={ride.id} className="mt-2">{formatUtcDateTime(ride.usedAt)} · {ride.ridesDeducted} ride</p>)}
+            </details>
+            </div>
           ))}
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { useLanguage } from '../../context/Language.jsx';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -13,7 +14,14 @@ export function TripBookingSearchBar({
   submitLabel = 'Search Buses',
   compact = false
 }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
+  const [recent, setRecent] = useState(() => {
+    try {
+      const routes = JSON.parse(window.sessionStorage.getItem('recentRoutes') || '[]');
+      return Array.isArray(routes) ? routes.filter(r => typeof r?.origin === 'string' && typeof r?.destination === 'string').slice(0, 3) : [];
+    } catch { return []; }
+  });
   const [origin, setOrigin] = useState(initialValues.origin || '');
   const [destination, setDestination] = useState(initialValues.destination || '');
   const [travelDate, setTravelDate] = useState(initialValues.travelDate || '');
@@ -68,6 +76,12 @@ export function TripBookingSearchBar({
       minSeats: passengers || '1'
     };
 
+    if (cleanOrigin && cleanDest) {
+      const routes = [{ origin: cleanOrigin, destination: cleanDest },
+        ...recent.filter(r => r.origin !== cleanOrigin || r.destination !== cleanDest)].slice(0, 3);
+      setRecent(routes);
+      try { window.sessionStorage.setItem('recentRoutes', JSON.stringify(routes)); } catch { /* Optional session history */ }
+    }
     if (onSearchSubmit) {
       onSearchSubmit(payload);
       return;
@@ -91,7 +105,7 @@ export function TripBookingSearchBar({
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex items-center gap-2 rounded-lg bg-[#F0FDFA] px-2.5 py-1 text-xs font-semibold text-[#0F766E]">
-          <span>One-Way Intercity Booking</span>
+          <span>{t('One-Way Intercity Booking')}</span>
         </div>
         <div className="flex items-center gap-3">
           {hasAnyFilter && (
@@ -112,7 +126,7 @@ export function TripBookingSearchBar({
         <div>
           <StationCombobox
             id="search-origin"
-            label="From (Departure)"
+            label={t('From (Departure)')}
             value={origin}
             onChange={(val) => {
               setValidationError('');
@@ -139,7 +153,7 @@ export function TripBookingSearchBar({
         <div>
           <StationCombobox
             id="search-destination"
-            label="To (Destination)"
+            label={t('To (Destination)')}
             value={destination}
             onChange={(val) => {
               setValidationError('');
@@ -154,7 +168,7 @@ export function TripBookingSearchBar({
         <div>
           <TravelDatePicker
             id="search-date"
-            label="Travel Date"
+            label={t('Travel Date')}
             value={travelDate}
             onChange={setTravelDate}
           />
@@ -165,7 +179,7 @@ export function TripBookingSearchBar({
             htmlFor="search-passengers"
             className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-[#64748B]"
           >
-            Seats
+            {t('Seats')}
           </label>
           <div className="relative">
             <Users
@@ -179,9 +193,9 @@ export function TripBookingSearchBar({
               aria-label="Passengers count"
               className="min-h-[46px] min-w-[112px] w-full rounded-xl border border-[#E2E8F0] bg-white pl-9 pr-3 py-2.5 text-sm font-medium text-[#0F172A] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#CCFBF1]"
             >
-              {[1, 2, 3, 4, 5, 6, 8, 10].map((num) => (
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
                 <option key={num} value={String(num)}>
-                  {num} {num === 1 ? 'Seat' : 'Seats'}
+                  {num} {t(num === 1 ? 'Seat' : 'Seats')}
                 </option>
               ))}
             </select>
@@ -191,7 +205,7 @@ export function TripBookingSearchBar({
         <div>
           <Button type="submit" size="lg" className="w-full min-h-[46px] whitespace-nowrap">
             <Search className="h-4 w-4" aria-hidden="true" />
-            <span>{submitLabel}</span>
+            <span>{t(submitLabel)}</span>
           </Button>
         </div>
       </div>
@@ -229,6 +243,17 @@ export function TripBookingSearchBar({
           })}
         </div>
       )}
+      {recent.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-teal-900">
+        Recent routes
+        {recent.map(r => <button key={r.origin + r.destination} type="button" className="rounded-full bg-teal-50 px-3 py-2"
+          onClick={() => { setOrigin(r.origin); setDestination(r.destination); }}>
+          {r.origin} → {r.destination}
+        </button>)}
+        <button type="button" className="underline" onClick={() => {
+          setRecent([]);
+          try { window.sessionStorage.removeItem('recentRoutes'); } catch { /* Optional session history */ }
+        }}>Clear</button>
+      </div>}
     </form>
   );
 }

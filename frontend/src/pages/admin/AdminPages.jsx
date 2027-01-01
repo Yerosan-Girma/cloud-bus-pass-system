@@ -2031,7 +2031,21 @@ export function AdminMonitoringPage() {
   );
 }
 
+import { apiClient as noticeClient } from '../../services/apiClient.js';
+
 export function AdminSettingsPage() {
+  const cache = useQueryClient();
+  const [notice, setNotice] = useState(null);
+  const current = useQuery({ queryKey: ['service-notice'], queryFn: async () => (await noticeClient.get('/notice')).data.data.message });
+  async function publish(e) {
+    e.preventDefault();
+    try {
+      const { data } = await noticeClient.put('/admin/notice', { message: notice });
+      cache.setQueryData(['service-notice'], data.data.message);
+      setNotice(null);
+      toast.success('Service notice updated');
+    } catch (err) { toast.error(err.message); }
+  }
   const { user, setUser, logout } = useAuth();
   const toast = useToast();
   const [fullName, setFullName] = useState(user?.fullName || '');
@@ -2052,6 +2066,16 @@ export function AdminSettingsPage() {
           </Button>
         </div>
         <div className="grid gap-6 md:grid-cols-2">
+        <Card title="Public service announcement">
+          <form onSubmit={publish} className="space-y-3">
+            <label className="block text-sm">Travel disruption or service notice
+              <textarea className="mt-2 block w-full rounded-lg border p-3" maxLength={240} value={notice ?? current.data ?? ''}
+                onChange={e => setNotice(e.target.value)} />
+            </label>
+            <p className="text-xs">Visible on all public pages. Publish an empty message to clear it.</p>
+            <Button type="submit" disabled={notice === null}>Publish notice</Button>
+          </form>
+        </Card>
         <Card title="Administrator Profile">
           <form
             onSubmit={async (e) => {
