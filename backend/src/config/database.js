@@ -4,10 +4,10 @@ import { logger } from './logger.js';
 
 const commonOptions = {
   dialect: 'postgres',
-  ...(env.isProduction ? { dialectOptions: { ssl: { rejectUnauthorized: true } } } : {}),
+  ...(env.isProduction ? { dialectOptions: { ssl: { require: true, rejectUnauthorized: env.pgSslRejectUnauthorized } } } : {}),
   logging: (sql) => logger.debug(sql),
   pool: {
-    max: 10,
+    max: env.db.poolMax,
     min: 0,
     acquire: 30000,
     idle: 10000

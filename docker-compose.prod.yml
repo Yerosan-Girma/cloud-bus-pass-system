@@ -1,57 +1,96 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   backend:
+    image: ${ECR_BACKEND_IMAGE:-cloud-bus-backend:prod}
     build:
       context: .
       dockerfile: backend/Dockerfile
       target: prod
     container_name: cloud-bus-pass-backend-prod
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 512m
     environment: &backend-env
       NODE_ENV: production
       PORT: 5000
       FRONTEND_URL: ${FRONTEND_URL}
+      CORS_ORIGINS: ${CORS_ORIGINS:-${FRONTEND_URL}}
       DATABASE_URL: ${DATABASE_URL}
+      DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-${DATABASE_URL}}
+      PG_SSL_REJECT_UNAUTHORIZED: ${PG_SSL_REJECT_UNAUTHORIZED:-true}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      ENABLE_LIVE_UPDATES: ${ENABLE_LIVE_UPDATES:-true}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
       JWT_ACCESS_EXPIRY: ${JWT_ACCESS_EXPIRY:-15m}
       JWT_REFRESH_EXPIRY: ${JWT_REFRESH_EXPIRY:-7d}
       QR_SIGNING_SECRET: ${QR_SIGNING_SECRET}
-      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_REGION: ${AWS_REGION:-eu-central-1}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-disabled}
       SES_FROM_EMAIL: ${SES_FROM_EMAIL:-}
       AWS_S3_TICKET_BUCKET: ${AWS_S3_TICKET_BUCKET}
       AWS_S3_ASSET_BUCKET: ${AWS_S3_ASSET_BUCKET}
       AWS_DYNAMODB_TABLE: ${AWS_DYNAMODB_TABLE}
       AWS_SQS_QUEUE_NAME: ${AWS_SQS_QUEUE_NAME}
+      AWS_SQS_BOOKING_DLQ_NAME: ${AWS_SQS_BOOKING_DLQ_NAME}
       AWS_SQS_NOTIFICATION_QUEUE_NAME: ${AWS_SQS_NOTIFICATION_QUEUE_NAME}
+      AWS_SQS_NOTIFICATION_DLQ_NAME: ${AWS_SQS_NOTIFICATION_DLQ_NAME}
       AWS_SNS_TOPIC_NAME: ${AWS_SNS_TOPIC_NAME}
+      CHAPA_API_URL: ${CHAPA_API_URL:-https://api.chapa.co/v1}
       CHAPA_SECRET_KEY: ${CHAPA_SECRET_KEY}
       CHAPA_WEBHOOK_SECRET: ${CHAPA_WEBHOOK_SECRET}
       PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-chapa}
       DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-ETB}
       LOCAL_WORKER_FALLBACK: "false"
-    ports:
-      - "5000:5000"
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    expose:
+      - "5000"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:5000/api/v1/health?strict=true').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     networks:
       - bus-pass-prod-net
 
   worker:
+    image: ${ECR_BACKEND_IMAGE:-cloud-bus-backend:prod}
     build:
       context: .
       dockerfile: backend/Dockerfile
       target: prod
+    container_name: cloud-bus-pass-worker-prod
     command: ["node", "src/jobs/localWorker.js"]
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 256m
+    depends_on:
+      backend:
+        condition: service_healthy
     healthcheck:
-      disable: true
+      test: ["CMD", "node", "-e", "const fs=require('fs');const ok=fs.readdirSync('/proc').filter(d=>/^\\d+$/.test(d)).some(p=>{try{return fs.readFileSync('/proc/'+p+'/cmdline','utf8').includes('localWorker')}catch{return false}});process.exit(ok?0:1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     environment:
       <<: *backend-env
-      LOCAL_WORKER_FALLBACK: "true"
+      LOCAL_WORKER_FALLBACK: "${WORKER_ENABLED:-true}"
       BOOKING_CONSUMER: ${BOOKING_CONSUMER:-worker}
+      NOTIFICATION_CONSUMER: ${NOTIFICATION_CONSUMER:-worker}
+      EXPIRATION_CONSUMER: ${EXPIRATION_CONSUMER:-worker}
     networks:
       - bus-pass-prod-net
 
   frontend:
+    image: ${ECR_FRONTEND_IMAGE:-cloud-bus-frontend:prod}
     build:
       context: .
       dockerfile: frontend/Dockerfile
@@ -60,11 +99,14 @@ services:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
     container_name: cloud-bus-pass-frontend-prod
     restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 128m
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "80:80"
+      - "${FRONTEND_HTTP_PORT:-80}:80"
+      - "${FRONTEND_HTTPS_PORT:-443}:443"
     networks:
       - bus-pass-prod-net
 

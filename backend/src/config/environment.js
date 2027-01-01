@@ -42,8 +42,11 @@ if (nodeEnv === 'production') {
   if (process.env.AWS_ACCESS_KEY_ID === 'test' || process.env.AWS_SECRET_ACCESS_KEY === 'test') {
     throw new Error('Development test AWS credentials are forbidden in production');
   }
-  if ((process.env.DATABASE_URL || '').includes('local_password') || process.env.DB_PASSWORD === 'local_password') {
+  if ((process.env.DATABASE_URL || '').includes('local_password') || (process.env.DIRECT_DATABASE_URL || '').includes('local_password') || process.env.DB_PASSWORD === 'local_password') {
     throw new Error('Default development database password is forbidden in production');
+  }
+  if (String(process.env.EMAIL_PROVIDER || 'disabled').toLowerCase() === 'ses' && !process.env.SES_FROM_EMAIL) {
+    throw new Error('SES_FROM_EMAIL must be set when EMAIL_PROVIDER=ses in production');
   }
   if (process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.length < 10) {
     throw new Error('Development or short ADMIN_PASSWORD is forbidden in production');
@@ -77,6 +80,10 @@ function buildDatabaseUrl() {
   );
 }
 
+function buildDirectDatabaseUrl() {
+  return process.env.DIRECT_DATABASE_URL || buildDatabaseUrl();
+}
+
 export const env = Object.freeze({
   nodeEnv,
   isProduction: nodeEnv === 'production',
@@ -85,12 +92,16 @@ export const env = Object.freeze({
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
   corsOrigins: buildCorsOrigins(process.env.FRONTEND_URL || 'http://localhost:5173'),
   databaseUrl: buildDatabaseUrl(),
+  directDatabaseUrl: buildDirectDatabaseUrl(),
+  pgSslRejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false',
+  enableLiveUpdates: process.env.ENABLE_LIVE_UPDATES !== 'false',
   db: {
     host: process.env.DB_HOST || null,
     port: Number(process.env.DB_PORT || 5432),
     name: process.env.DB_NAME || process.env.POSTGRES_DB || 'Ticket',
     user: process.env.DB_USER || process.env.POSTGRES_USER || 'postgres',
-    password: process.env.DB_PASSWORD || process.env.POSTGRES_PASSWORD || ''
+    password: process.env.DB_PASSWORD || process.env.POSTGRES_PASSWORD || '',
+    poolMax: Number(process.env.DB_POOL_MAX || 10)
   },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET || 'local_dev_access_secret_only',

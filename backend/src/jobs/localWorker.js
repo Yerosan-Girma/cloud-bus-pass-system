@@ -66,7 +66,7 @@ export async function runOnce({ waitTimeSeconds = 0 } = {}) {
     { waitTimeSeconds }
   );
 
-  const notifCount = await pollQueue(
+  const notifCount = process.env.NOTIFICATION_CONSUMER === 'lambda' ? 0 : await pollQueue(
     env.aws.sqsNotificationQueueName,
     (event) =>
       notificationWorkerHandler(event, {
@@ -75,10 +75,12 @@ export async function runOnce({ waitTimeSeconds = 0 } = {}) {
     { waitTimeSeconds }
   );
 
-  const expResult = await bookingExpirationHandler(
-    { source: 'local-scheduler-fallback' },
-    { expireReservationsFn: () => bookingService.expireStaleReservations(50) }
-  );
+  const expResult = process.env.EXPIRATION_CONSUMER === 'lambda'
+    ? { body: JSON.stringify({ summary: { skipped: 'managed-by-lambda' } }) }
+    : await bookingExpirationHandler(
+      { source: 'local-scheduler-fallback' },
+      { expireReservationsFn: () => bookingService.expireStaleReservations(50) }
+    );
 
   return {
     outboxSummary,

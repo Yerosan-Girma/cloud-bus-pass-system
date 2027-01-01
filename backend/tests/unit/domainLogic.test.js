@@ -139,11 +139,18 @@ describe('Phase 2H Unit Tests: Pricing, State Machine, QR Security, Payment & Cu
       JWT_REFRESH_SECRET: 'prod-refresh-secret-at-least-32-characters-long-1',
       QR_SIGNING_SECRET: 'prod-qr-signing-secret-at-least-32-characters-1',
       DATABASE_URL: 'postgresql://appuser:StrongProdPass99@rds.example.com:5432/ticket',
+      DIRECT_DATABASE_URL: '',
+      DB_PASSWORD: '',
+      PAYMENT_PROVIDER: 'chapa',
       CHAPA_SECRET_KEY: 'CHASECK_TEST-valid-placeholder',
       CHAPA_WEBHOOK_SECRET: 'whsec_prod_secret_at_least_32_characters_long',
       AWS_ACCESS_KEY_ID: 'AKIAEXAMPLENOTDEV',
       AWS_SECRET_ACCESS_KEY: 'prodSecretAccessKeyValue12345',
-      AWS_ENDPOINT_URL: ''
+      AWS_ENDPOINT_URL: '',
+      EMAIL_PROVIDER: 'disabled',
+      SES_FROM_EMAIL: '',
+      ADMIN_EMAIL: 'admin@example.com',
+      ADMIN_PASSWORD: 'StrongProdAdminPassword123!'
     };
 
     const mockPayRun = spawnSync(
@@ -165,6 +172,38 @@ describe('Phase 2H Unit Tests: Pricing, State Machine, QR Security, Payment & Cu
     );
     expect(localStackRun.status).toBe(1);
     expect(localStackRun.stderr).toContain('LocalStack AWS_ENDPOINT_URL is forbidden in production');
+
+    const sesMissingRun = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', `import(${JSON.stringify(ENV_FILE_URL)}).catch(e => { console.error(e.message); process.exit(1); });`],
+      {
+        env: { ...baseProdEnv, PAYMENT_PROVIDER: 'chapa', EMAIL_PROVIDER: 'ses', SES_FROM_EMAIL: '' },
+        encoding: 'utf8',
+        cwd: path.resolve(UNIT_DIR, '../..')
+      }
+    );
+    expect(sesMissingRun.status).toBe(1);
+    expect(sesMissingRun.stderr).toContain('SES_FROM_EMAIL must be set');
+
+    const directUrlOkRun = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import(${JSON.stringify(ENV_FILE_URL)}).then(({env}) => console.log(JSON.stringify({d:env.directDatabaseUrl,p:env.databaseUrl})))`
+      ],
+      {
+        env: {
+          ...baseProdEnv,
+          PAYMENT_PROVIDER: 'chapa',
+          DIRECT_DATABASE_URL: 'postgresql://direct:StrongProdPass99@direct.example.com:5432/ticket?sslmode=require'
+        },
+        encoding: 'utf8',
+        cwd: path.resolve(UNIT_DIR, '../..')
+      }
+    );
+    expect(directUrlOkRun.status).toBe(0);
+    expect(JSON.parse(directUrlOkRun.stdout).d).toContain('direct.example.com');
   });
 
   test('Lambda handlers handle API Gateway events, malformed SNS messages, receipt & expiration safely', async () => {
