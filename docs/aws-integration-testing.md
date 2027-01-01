@@ -49,7 +49,7 @@
 
 ### 2.4 AWS Lambda Functions (`lambdas/*/index.js`, `lambdas/Dockerfile`)
 - Built standalone production container `cloud-bus-lambda:audit` from [`lambdas/Dockerfile`](../lambdas/Dockerfile) and packaged all 5 ZIP archives (`ticket-generator`, `receipt-generator`, `notification-worker`, `booking-expiration`, `event-processor`).
-- **Bug Found & Fixed (`BG-012`):** `lambdas/notification-worker/index.js` called `JSON.parse(message)` unconditionally on SNS payloads, throwing on plain-text notifications. Replaced with `safeParse()` and added regression unit test in `domainLogic.test.js`.
+- **Bug Found & Fixed (`BG-011`):** `lambdas/notification-worker/index.js` called `JSON.parse(message)` unconditionally on SNS payloads, throwing on plain-text notifications. Replaced with `safeParse()` and added regression unit test in `domainLogic.test.js`.
 - Verified handler execution directly via Jest (`domainLogic.test.js`) and Compose `worker`.
 
 ### 2.5 Reliability & Failure Recovery Under Simulated Outages
