@@ -11,6 +11,20 @@ export const listUsersQuerySchema = {
   })
 };
 
+export const createUserSchema = {
+  body: Joi.object({
+    email: Joi.string().trim().email({ tlds: { allow: false } }).max(255).required(),
+    fullName: Joi.string().trim().min(2).max(150).required(),
+    phone: Joi.string().trim().pattern(/^\+?[0-9]{7,15}$/).allow(null, '').optional(),
+    role: Joi.string().valid(...ROLE_LIST).required(),
+    password: Joi.string().min(8).max(72).allow(null, '').optional(),
+    operatorId: Joi.string().uuid().allow(null, '').optional(),
+    operatorName: Joi.string().trim().min(2).max(160).allow(null, '').optional(),
+    operatorCode: Joi.string().trim().min(2).max(40).allow(null, '').optional(),
+    operatorLicense: Joi.string().trim().min(3).max(80).allow(null, '').optional()
+  })
+};
+
 export const updateUserStatusSchema = {
   params: Joi.object({
     id: Joi.string().uuid().required()
@@ -26,7 +40,8 @@ export const updateUserRoleSchema = {
     id: Joi.string().uuid().required()
   }),
   body: Joi.object({
-    role: Joi.string().valid(...ROLE_LIST).required()
+    role: Joi.string().valid(...ROLE_LIST).required(),
+    operatorId: Joi.string().uuid().allow(null, '').optional()
   })
 };
 

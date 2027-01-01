@@ -183,24 +183,48 @@ export class PassService {
     }
   }
 
+  async _hydratePass(pass, now = Date.now()) {
+    if (pass.status === PASS_STATUS.ACTIVE && pass.expiresAt && new Date(pass.expiresAt).getTime() <= now) {
+      // Recheck under the write lock in case a renewal committed after the query.
+      await BusPass.update({ status: PASS_STATUS.EXPIRED }, {
+        where: { id: pass.id, status: PASS_STATUS.ACTIVE, expiresAt: pass.expiresAt }
+      });
+      await pass.reload();
+    }
+
+    const hasSucceededPayment = (pass.payments || []).some((p) => p.status === PAYMENT_STATUS.SUCCEEDED);
+    const qrReady = pass.status !== PASS_STATUS.INACTIVE || hasSucceededPayment;
+    if (!qrReady) {
+      return { ...pass.toJSON(), qrToken: null, qrDataUrl: null };
+    }
+
+    const qrToken = buildSignedPassQr(pass);
+    const qrDataUrl = await generateQRDataUrl(qrToken);
+    return { ...pass.toJSON(), qrToken, qrDataUrl };
+  }
+
   async getMyPasses(userId, query) {
     const now = Date.now();
     const result = await this.passes.listByUser(userId, query);
-    const items = await Promise.all(
-      result.items.map(async (pass) => {
-        if (pass.status === PASS_STATUS.ACTIVE && pass.expiresAt && new Date(pass.expiresAt).getTime() <= now) {
-          // Recheck under the write lock in case a renewal committed after the listing query.
-          await BusPass.update({ status: PASS_STATUS.EXPIRED }, {
-            where: { id: pass.id, status: PASS_STATUS.ACTIVE, expiresAt: pass.expiresAt }
-          });
-          await pass.reload();
-        }
-        const qrToken = buildSignedPassQr(pass);
-        const qrDataUrl = await generateQRDataUrl(qrToken);
-        return { ...pass.toJSON(), qrToken, qrDataUrl };
-      })
-    );
+    const items = await Promise.all(result.items.map((pass) => this._hydratePass(pass, now)));
     return { items, meta: result.meta };
+  }
+
+  async getPassById(user, passId) {
+    let pass = await this.passes.findByIdWithDetails(passId);
+    if (!pass) {
+      throw new ApiError(HTTP_STATUS.NOT_FOUND, 'Bus pass not found', { code: 'PASS_NOT_FOUND' });
+    }
+    if (pass.userId !== user.id && user.role !== USER_ROLES.ADMIN) {
+      throw new ApiError(HTTP_STATUS.FORBIDDEN, 'Access denied to this bus pass', {
+        code: 'PASS_ACCESS_FORBIDDEN'
+      });
+    }
+    if (pass.status === PASS_STATUS.ACTIVE && !pass.documentS3Key) {
+      await this.tryStorePassDocument(pass);
+      pass = await this.passes.findByIdWithDetails(passId);
+    }
+    return this._hydratePass(pass);
   }
 
   async activatePass(user, passId, actorContext = {}) {

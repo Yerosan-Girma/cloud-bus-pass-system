@@ -48,6 +48,15 @@ export const getMyPasses = asyncHandler(async (req, res) => {
   }).send(res);
 });
 
+export const getPassById = asyncHandler(async (req, res) => {
+  const busPass = await passService.getPassById(req.user, req.params.id);
+  return new ApiResponse({
+    statusCode: HTTP_STATUS.OK,
+    message: 'Bus pass retrieved',
+    data: { busPass }
+  }).send(res);
+});
+
 export const activatePass = asyncHandler(async (req, res) => {
   const busPass = await passService.activatePass(req.user, req.params.id, buildActorContext(req));
   return new ApiResponse({

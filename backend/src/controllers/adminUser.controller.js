@@ -23,6 +23,15 @@ export const listUsers = asyncHandler(async (req, res) => {
   }).send(res);
 });
 
+export const createUser = asyncHandler(async (req, res) => {
+  const result = await adminUserService.createUser(req.body, buildActorContext(req));
+  return new ApiResponse({
+    statusCode: HTTP_STATUS.CREATED,
+    message: 'User account created successfully',
+    data: result
+  }).send(res);
+});
+
 export const updateUserStatus = asyncHandler(async (req, res) => {
   const user = await adminUserService.updateUserStatus(
     {
@@ -43,7 +52,8 @@ export const updateUserRole = asyncHandler(async (req, res) => {
   const user = await adminUserService.updateUserRole(
     {
       targetUserId: req.params.id,
-      role: req.body.role
+      role: req.body.role,
+      operatorId: req.body.operatorId || null
     },
     buildActorContext(req)
   );

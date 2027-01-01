@@ -44,3 +44,6 @@ Thumbs.db
 # Docker local volumes
 postgres_data/
 localstack_data/
+
+# Local-only personal study/reference documentation (not pushed)
+docs/local/

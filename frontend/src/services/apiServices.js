@@ -15,8 +15,11 @@ export const authService = {
     const { data } = await apiClient.post('/auth/register', payload);
     return data.data;
   },
-  async logout() {
-    const { data } = await apiClient.post('/auth/logout', {});
+  async logout(accessTokenOverride = null) {
+    const config = accessTokenOverride
+      ? { headers: { Authorization: `Bearer ${accessTokenOverride}` } }
+      : {};
+    const { data } = await apiClient.post('/auth/logout', {}, config);
     return data.data;
   },
   async getMe() {
@@ -153,6 +156,10 @@ export const passService = {
   async listMyPasses(params = {}) {
     const { data } = await apiClient.get('/passes/me', { params });
     return data;
+  },
+  async getPassById(passId) {
+    const { data } = await apiClient.get(`/passes/${passId}`);
+    return data.data.busPass;
   },
   async activatePass(passId) {
     const { data } = await apiClient.post(`/passes/${passId}/activate`, {});
@@ -294,12 +301,19 @@ export const adminService = {
     const { data } = await apiClient.get('/admin/users', { params });
     return data;
   },
+  async createUser(payload) {
+    const { data } = await apiClient.post('/admin/users', payload);
+    return data.data;
+  },
   async updateUserStatus(userId, status, reason = '') {
     const { data } = await apiClient.patch(`/admin/users/${userId}/status`, { status, reason });
     return data.data.user;
   },
-  async updateUserRole(userId, role) {
-    const { data } = await apiClient.patch(`/admin/users/${userId}/role`, { role });
+  async updateUserRole(userId, role, operatorId = null) {
+    const { data } = await apiClient.patch(`/admin/users/${userId}/role`, {
+      role,
+      ...(operatorId ? { operatorId } : {})
+    });
     return data.data.user;
   },
   async listOperators(params = {}) {

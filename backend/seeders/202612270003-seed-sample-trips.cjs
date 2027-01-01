@@ -1,8 +1,7 @@
 'use strict';
 
 const IDS = {
-  operatorUser: '10000000-0000-4000-8000-000000000002',
-  inspectorUser: '10000000-0000-4000-8000-000000000003',
+  admin: '10000000-0000-4000-8000-000000000001',
   operator: '20000000-0000-4000-8000-000000000001',
   bus1: '30000000-0000-4000-8000-000000000001',
   bus2: '30000000-0000-4000-8000-000000000002',
@@ -103,7 +102,7 @@ module.exports = {
           final_fare_minor: 54500,
           currency: 'ETB',
           effective_from: now,
-          created_by: IDS.operatorUser,
+          created_by: IDS.admin,
           created_at: now,
           updated_at: now
         },
@@ -117,7 +116,7 @@ module.exports = {
           final_fare_minor: 73000,
           currency: 'ETB',
           effective_from: now,
-          created_by: IDS.operatorUser,
+          created_by: IDS.admin,
           created_at: now,
           updated_at: now
         }
@@ -190,7 +189,7 @@ module.exports = {
           operator_id: IDS.operator,
           route_id: IDS.routeAddisAdama,
           bus_id: IDS.bus1,
-          inspector_user_id: IDS.inspectorUser,
+          inspector_user_id: null,
           departure_time: plusHours(36),
           arrival_time: plusHours(37.5),
           status: 'SCHEDULED',
@@ -203,7 +202,7 @@ module.exports = {
           operator_id: IDS.operator,
           route_id: IDS.routeAddisHawassa,
           bus_id: IDS.bus2,
-          inspector_user_id: IDS.inspectorUser,
+          inspector_user_id: null,
           departure_time: plusHours(40),
           arrival_time: plusHours(44.5),
           status: 'SCHEDULED',
@@ -216,7 +215,7 @@ module.exports = {
           operator_id: IDS.operator,
           route_id: IDS.routeAddisAdama,
           bus_id: IDS.bus1,
-          inspector_user_id: IDS.inspectorUser,
+          inspector_user_id: null,
           departure_time: plusHours(60),
           arrival_time: plusHours(61.5),
           status: 'SCHEDULED',

@@ -6,7 +6,8 @@ import {
   User,
   RefreshToken,
   AuditLog,
-  TransactionalOutboxEvent
+  TransactionalOutboxEvent,
+  OperatorStaff
 } from '../../src/models/index.js';
 import { AuthService } from '../../src/services/auth/auth.service.js';
 
@@ -29,6 +30,7 @@ describe('Phase 2A Authentication, Session Rotation, CSRF, Lockout & RBAC', () =
 
   afterAll(async () => {
     if (createdUserIds.length > 0) {
+      await OperatorStaff.destroy({ where: { userId: createdUserIds } });
       await RefreshToken.destroy({ where: { userId: createdUserIds } });
       await TransactionalOutboxEvent.destroy({ where: { aggregateId: createdUserIds } });
       await AuditLog.destroy({ where: { actorUserId: createdUserIds } });
@@ -273,5 +275,119 @@ describe('Phase 2A Authentication, Session Rotation, CSRF, Lockout & RBAC', () =
       }
     }
     expect(got429).toBe(true);
+  });
+
+  test('Admin provisions operator & inspector by email; both log in, update profile & password, and access portals', async () => {
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      email: process.env.ADMIN_EMAIL,
+      password: process.env.ADMIN_PASSWORD
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.body.data.accessToken;
+
+    const tag = `${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
+    const opEmail = `op.created.${tag}@test.local`;
+    const inspEmail = `insp.created.${tag}@test.local`;
+    const operatorId = '20000000-0000-4000-8000-000000000001';
+
+    // Non-admin cannot create users
+    const passengerReg = await request(app).post('/api/v1/auth/register').send({
+      email: `p.block.${tag}@test.local`,
+      fullName: 'Normal Passenger',
+      password: 'Password123!'
+    });
+    expect(passengerReg.status).toBe(201);
+    createdUserIds.push(passengerReg.body.data.user.id);
+
+    await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${passengerReg.body.data.accessToken}`)
+      .send({ email: opEmail, fullName: 'Blocked Create', role: 'OPERATOR' })
+      .expect(403);
+
+    // Admin adds Operator by email with a temporary initial password and links to operatorId
+    const opInitialPass = 'OpTempInit#2027';
+    const opCreate = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: opEmail,
+        fullName: 'New Operator User',
+        phone: `+25193${String(Date.now()).slice(-7)}`,
+        role: 'OPERATOR',
+        password: opInitialPass,
+        operatorId
+      });
+    expect(opCreate.status).toBe(201);
+    expect(opCreate.body.data.user.role).toBe('OPERATOR');
+    createdUserIds.push(opCreate.body.data.user.id);
+
+    // Admin adds Inspector by email with auto-generated temporary password
+    const inspCreate = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: inspEmail,
+        fullName: 'New Inspector User',
+        role: 'INSPECTOR'
+      });
+    expect(inspCreate.status).toBe(201);
+    expect(inspCreate.body.data.user.role).toBe('INSPECTOR');
+    expect(typeof inspCreate.body.data.temporaryPassword).toBe('string');
+    createdUserIds.push(inspCreate.body.data.user.id);
+
+    // New Operator logs in, accesses operator dashboard, updates profile and changes password
+    const opLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: opEmail, password: opInitialPass });
+    expect(opLogin.status).toBe(200);
+    const opToken = opLogin.body.data.accessToken;
+
+    await request(app)
+      .get('/api/v1/operator/buses')
+      .set('Authorization', `Bearer ${opToken}`)
+      .expect(200);
+
+    // Operator assigns the newly created Inspector by email
+    await request(app)
+      .post('/api/v1/operator/staff')
+      .set('Authorization', `Bearer ${opToken}`)
+      .send({ email: inspEmail, staffRole: 'INSPECTOR' })
+      .expect(201);
+
+    const opPassChange = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${opToken}`)
+      .send({ fullName: 'Updated Operator Manager', currentPassword: opInitialPass, newPassword: 'OpChanged99!' });
+    expect(opPassChange.status).toBe(200);
+    expect(opPassChange.body.data.user.fullName).toBe('Updated Operator Manager');
+
+    await request(app).post('/api/v1/auth/login').send({ email: opEmail, password: opInitialPass }).expect(401);
+    await request(app).post('/api/v1/auth/login').send({ email: opEmail, password: 'OpChanged99!' }).expect(200);
+
+    // New Inspector logs in with temp password, changes password, and sees operator trips
+    const inspLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: inspEmail, password: inspCreate.body.data.temporaryPassword });
+    expect(inspLogin.status).toBe(200);
+    const inspToken = inspLogin.body.data.accessToken;
+
+    const inspTrips = await request(app)
+      .get('/api/v1/inspector/trips')
+      .set('Authorization', `Bearer ${inspToken}`);
+    expect(inspTrips.status).toBe(200);
+    expect(Array.isArray(inspTrips.body.data)).toBe(true);
+
+    const inspPassChange = await request(app)
+      .patch('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${inspToken}`)
+      .send({
+        fullName: 'Verified Gate Inspector',
+        currentPassword: inspCreate.body.data.temporaryPassword,
+        newPassword: 'InspChanged88!'
+      });
+    expect(inspPassChange.status).toBe(200);
+
+    await request(app).post('/api/v1/auth/login').send({ email: inspEmail, password: 'InspChanged88!' }).expect(200);
   });
 });

@@ -1,24 +1,20 @@
-import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Calendar, CheckCircle2, CreditCard, Route, ShieldCheck } from 'lucide-react';
 import { APP_ROUTES } from '../../constants/index.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { useToast } from '../../context/ToastContext.jsx';
 import { passService } from '../../services/apiServices.js';
 import { PublicLayout } from '../../components/layout/PublicLayout.jsx';
 import { Breadcrumbs } from '../../components/common/Breadcrumbs.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { Card } from '../../components/common/Card.jsx';
 import { EmptyState, ErrorAlert, SkeletonBlock } from '../../components/common/UiFeedback.jsx';
-import { formatMoney, makeIdempotencyKey } from '../../utils/formatCurrency.js';
+import { formatMoney } from '../../utils/formatCurrency.js';
 
 export function PassDetailsPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { isAuthenticated } = useAuth();
-  const toast = useToast();
-  const [purchasing, setPurchasing] = useState(false);
 
   const plansQuery = useQuery({
     queryKey: ['pass-plans', ''],
@@ -60,31 +56,13 @@ export function PassDetailsPage() {
     );
   }
 
-  async function handlePurchase() {
+  function handlePurchase() {
+    const checkoutTarget = `${APP_ROUTES.PASS_CHECKOUT}?planId=${encodeURIComponent(plan.id)}`;
     if (!isAuthenticated) {
-      navigate(`${APP_ROUTES.LOGIN}?next=${encodeURIComponent(`/passes/${plan.id}`)}`);
+      navigate(`${APP_ROUTES.LOGIN}?next=${encodeURIComponent(checkoutTarget)}`);
       return;
     }
-    setPurchasing(true);
-    try {
-      const res = await passService.purchasePass({
-        planId: plan.id,
-        idempotencyKey: makeIdempotencyKey('pass'),
-      });
-      if (res.payment?.status !== 'SUCCEEDED') {
-        const url = res.payment?.metadata?.checkoutUrl;
-        if (res.payment?.provider === 'chapa' && url && new URL(url).protocol === 'https:') {
-          window.location.assign(url);
-        } else toast.error('Payment is not confirmed. Check your payments before retrying.');
-        return;
-      }
-      toast.success(`Bus pass ${res.busPass?.passReference} issued!`);
-      navigate(APP_ROUTES.PASSENGER_PASSES);
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setPurchasing(false);
-    }
+    navigate(checkoutTarget);
   }
 
   return (
@@ -164,7 +142,7 @@ export function PassDetailsPage() {
         </div>
 
         <aside className="lg:col-span-5">
-          <Card variant="navy" title="Purchase Summary" subtitle="Instant QR pass delivery to your account">
+          <Card variant="navy" title="Purchase Summary" subtitle="Review details & complete payment for QR pass delivery">
             <div className="space-y-4">
               <div className="flex items-baseline justify-between border-b border-slate-700 pb-4">
                 <span className="text-xs text-slate-300">Plan Price</span>
@@ -176,10 +154,9 @@ export function PassDetailsPage() {
                 variant="amber"
                 size="lg"
                 className="w-full"
-                loading={purchasing}
                 onClick={handlePurchase}
               >
-                {isAuthenticated ? 'Purchase Bus Pass' : 'Sign in to Purchase'}
+                {isAuthenticated ? 'Proceed to Pass Checkout' : 'Sign in to Purchase'}
               </Button>
             </div>
           </Card>

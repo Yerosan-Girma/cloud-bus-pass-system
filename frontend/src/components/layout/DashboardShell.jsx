@@ -46,9 +46,9 @@ export function DashboardShell({
   );
 
   async function handleLogout() {
-    await logout();
     setMobileMenuOpen(false);
-    navigate(APP_ROUTES.HOME);
+    navigate(APP_ROUTES.HOME, { replace: true });
+    await logout();
   }
 
   function renderNavItems(onItemClick = null, inMobileDrawer = false) {

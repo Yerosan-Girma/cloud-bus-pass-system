@@ -26,6 +26,7 @@ router.post(
 );
 router.post('/purchase', validate(purchasePassSchema), passController.purchasePass);
 router.get('/me', passController.getMyPasses);
+router.get('/:id', validate(passIdParamSchema), passController.getPassById);
 router.post('/:id/activate', validate(passIdParamSchema), passController.activatePass);
 router.post('/:id/renew', validate(renewPassSchema), passController.renewPass);
 router.post(

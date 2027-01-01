@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { Lock, Mail, Phone, User, UserPlus } from 'lucide-react';
 import { APP_ROUTES } from '../../constants/index.js';
@@ -17,7 +17,7 @@ import {
 
 export function RegisterPage() {
   const navigate = useNavigate();
-  const { register: registerUser } = useAuth();
+  const { register: registerUser, isAuthenticated, loadingSession } = useAuth();
   const toast = useToast();
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -38,6 +38,10 @@ export function RegisterPage() {
     }
   });
 
+  if (!loadingSession && isAuthenticated) {
+    return <Navigate to={APP_ROUTES.PASSENGER} replace />;
+  }
+
   const passwordVal = watch('password', '');
 
   async function onSubmit(values) {
@@ -45,9 +49,9 @@ export function RegisterPage() {
     setSubmitting(true);
     try {
       await registerUser({
-        fullName: values.fullName,
-        email: values.email,
-        phone: values.phone,
+        fullName: values.fullName.trim(),
+        email: values.email.trim(),
+        ...(values.phone?.trim() ? { phone: values.phone.trim() } : {}),
         password: values.password
       });
       toast.success('Passenger account created! Welcome to BusGo Cloud.');
@@ -100,10 +104,9 @@ export function RegisterPage() {
 
         <FormField
           id="reg-phone"
-          label="Phone Number"
+          label="Phone Number (Optional)"
           hint="Use 7 to 15 digits (e.g. +251911000000)"
           error={errors.phone?.message}
-          required
         >
           <TextInput
             id="reg-phone"
@@ -112,10 +115,10 @@ export function RegisterPage() {
             placeholder="+251911000000"
             error={errors.phone?.message}
             {...register('phone', {
-              required: 'Phone number is required',
-              pattern: {
-                value: /^\+?[0-9]{7,15}$/,
-                message: 'Phone number must be 7-15 digits (optional leading +)'
+              validate: (val) => {
+                const v = (val || '').trim();
+                if (!v) return true;
+                return /^\+?[0-9]{7,15}$/.test(v) || 'Phone number must be 7-15 digits (optional leading +)';
               }
             })}
           />
